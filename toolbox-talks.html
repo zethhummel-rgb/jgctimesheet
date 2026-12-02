@@ -257,7 +257,10 @@ function populateLoadedToolboxReport(report) {
     document.getElementById("reportDate").value = report.report_date || "";
     const presenterSelect = document.getElementById("presenterName");
     if (report.presenter_name && !Array.from(presenterSelect.options).some((option) => option.value === report.presenter_name)) {
-        presenterSelect.add(new Option(report.presenter_name, report.presenter_name));
+        const savedPresenter = new Option(report.presenter_name + " (recorded presenter)", report.presenter_name);
+        savedPresenter.disabled = true;
+        savedPresenter.hidden = true;
+        presenterSelect.add(savedPresenter);
     }
     presenterSelect.value = report.presenter_name || "";
     document.getElementById("projectName").value = report.project || "";
