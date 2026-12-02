@@ -195,5 +195,40 @@
   document.addEventListener("focusin", (event) => {
     if (activePicker && !activePicker.wrap.contains(event.target)) closeTimePicker();
   });
-  window.JgcScheduleUI = { createTimePicker, setTime, linkTimeFields, closeTimePicker, formatTime, eventTitle, lastDate, includesDate, dateRange, eventWhen, timeOnDay };
+  function getSavedScheduleWorkers(event, activeAccounts) {
+    if (!event) return [];
+    const aliases = new Set(activeAccounts.flatMap((account) =>
+      [account.id, account.profile_id, account.worker_key, account.display_name, account.email]
+        .map(normalizeWorkerName).filter(Boolean)
+    ));
+    const { employee_names: names = [], employee_keys: keys = [], employee_emails: emails = [] } = event;
+    const savedNames = names || [], savedKeys = keys || [], savedEmails = emails || [];
+    return Array.from({ length: Math.max(savedNames.length, savedKeys.length, savedEmails.length) }, (_, index) => ({
+      display_name: savedNames[index] || "",
+      worker_key: savedKeys[index] || "",
+      email: savedEmails[index] || ""
+    })).filter((worker) => {
+      const workerAliases = Object.values(worker).map(normalizeWorkerName).filter(Boolean);
+      return workerAliases.length && !workerAliases.some((alias) => aliases.has(alias));
+    });
+  }
+
+  function showSavedScheduleWorkers(elementId, event, activeAccounts) {
+    const note = document.getElementById(elementId);
+    const saved = getSavedScheduleWorkers(event, activeAccounts);
+    note.textContent = saved.length
+      ? "Previously recorded: " + saved.map((worker) => worker.display_name || worker.worker_key || worker.email).join(", ")
+      : "";
+    note.hidden = !saved.length;
+  }
+
+  function scheduleEmployeeFields(selected, saved) {
+    return {
+      employee_names: selected.map((worker) => worker.display_name || worker.worker_key || worker.email || "Employee").concat(saved.map((worker) => worker.display_name)),
+      employee_keys: selected.map((worker) => worker.worker_key || worker.display_name || worker.email || "").concat(saved.map((worker) => worker.worker_key)),
+      employee_emails: selected.concat(saved).map((worker) => worker.email || "")
+    };
+  }
+
+  window.JgcScheduleUI = { createTimePicker, setTime, linkTimeFields, closeTimePicker, formatTime, eventTitle, lastDate, includesDate, dateRange, eventWhen, timeOnDay, getSavedScheduleWorkers, showSavedScheduleWorkers, scheduleEmployeeFields };
 })();

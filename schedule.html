@@ -126,6 +126,7 @@
 
         <label>Tag Employees</label>
         <div id="employeeChecks" class="employee-checks"></div>
+        <p id="savedScheduleWorkers" class="small" hidden></p>
 
         <label>Notes</label>
         <textarea id="notes" placeholder="Optional notes for the crew"></textarea>
@@ -142,7 +143,7 @@
 <script src="vendor/supabase-js.min.js?v=1" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';"></script>
 <script src="common.js?v=82"></script>
 <script src="employee-feature-access.js?v=3"></script>
-<script src="schedule-ui.js?v=2"></script>
+<script src="schedule-ui.js?v=3"></script>
 <script>
 const SCHEDULE_EMAIL_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzPILTnOSzQcCkA6y5vSLxCH6i05Y2-ZHZAk09Und0YKiXZOYMppV4fvW3G6EgqOIZi/exec";
 const supabaseClient = createJgcSupabaseClient();
@@ -812,6 +813,7 @@ async function retryScheduleGoogleSync(id) {
 }
 
 function clearScheduleForm() {
+  window.JgcScheduleUI.showSavedScheduleWorkers("savedScheduleWorkers", null, []);
   editingScheduleEventId = "";
   document.getElementById("eventType").value = "work";
   document.getElementById("eventDate").value = formatDateValue(selectedDate);
@@ -857,6 +859,7 @@ function scheduleEventEmployeeAliases(event) {
 }
 
 function setScheduleEmployeeChecksForEvent(event) {
+  window.JgcScheduleUI.showSavedScheduleWorkers("savedScheduleWorkers", event, accounts);
   const aliases = scheduleEventEmployeeAliases(event);
   document.querySelectorAll("[data-employee-check]").forEach((box) => {
     const account = accounts.find((item) => item.id === box.value);
@@ -1073,6 +1076,8 @@ async function saveScheduleMaintenanceLog(event, selectedVehicle, maintenanceRea
 
 async function saveScheduleEvent() {
   let selectedAccounts = getSelectedAccounts();
+  const originalEvent = scheduleEvents.find((event) => String(event.id) === String(editingScheduleEventId));
+  const savedWorkers = window.JgcScheduleUI.getSavedScheduleWorkers(originalEvent, accounts);
   const eventDate = document.getElementById("eventDate").value;
   const endDate = document.getElementById("eventEndDate").value;
   const eventType = document.getElementById("eventType").value || "work";
@@ -1087,7 +1092,7 @@ async function saveScheduleEvent() {
   const displayName = normalizeScheduleText(title || jobName || location);
   const timeRange = getScheduleTimeRange(document.getElementById("startTime").value, document.getElementById("endTime").value);
 
-  if (!selectedAccounts.length) {
+  if (!selectedAccounts.length && !savedWorkers.length) {
     const currentAccount = getCurrentAccount();
     if (currentAccount) {
       selectedAccounts = [currentAccount];
@@ -1130,9 +1135,7 @@ async function saveScheduleEvent() {
     job_number: isWork ? document.getElementById("jobNumber").value.trim() : "",
     location,
     notes: document.getElementById("notes").value.trim(),
-    employee_names: selectedAccounts.map((account) => account.display_name || account.worker_key || account.email || "Employee"),
-    employee_keys: selectedAccounts.map((account) => account.worker_key || account.display_name || account.email || ""),
-    employee_emails: selectedAccounts.map((account) => account.email || ""),
+    ...window.JgcScheduleUI.scheduleEmployeeFields(selectedAccounts, savedWorkers),
     created_by: userId || null,
     created_by_name: currentWorkerDisplay
   };

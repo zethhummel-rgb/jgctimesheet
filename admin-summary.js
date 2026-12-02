@@ -2015,6 +2015,7 @@ function updateAdminScheduleTypeFields() {
 }
 
 function clearAdminScheduleForm(dateValue) {
+    window.JgcScheduleUI.showSavedScheduleWorkers("adminSavedScheduleWorkers", null, []);
     editingAdminScheduleEventId = "";
     document.getElementById("adminScheduleType").value = "work";
     document.getElementById("adminScheduleDate").value = dateValue || formatAdminScheduleDateValue(new Date());
@@ -2228,6 +2229,7 @@ function getAdminScheduleEventAliases(event) {
 }
 
 function setAdminScheduleEmployeeChecksForEvent(event) {
+    window.JgcScheduleUI.showSavedScheduleWorkers("adminSavedScheduleWorkers", event, getAdminScheduleApprovedAccounts());
     const aliases = getAdminScheduleEventAliases(event);
     const approved = getAdminScheduleApprovedAccounts();
 
@@ -2521,6 +2523,8 @@ async function saveAdminScheduleMaintenanceLog(event, selectedVehicle, maintenan
 async function saveAdminScheduleEvent() {
     if (adminScheduleSaving) return;
     const selectedAccounts = getSelectedAdminScheduleAccounts();
+    const originalEvent = scheduleEvents.find((event) => String(event.id) === String(editingAdminScheduleEventId));
+    const savedWorkers = window.JgcScheduleUI.getSavedScheduleWorkers(originalEvent, getAdminScheduleApprovedAccounts());
     const eventType = document.getElementById("adminScheduleType").value || "work";
     const isWork = eventType === "work";
     const selectedVehicle = eventType === "vehicle" ? getSelectedAdminScheduleVehicle() : null;
@@ -2581,9 +2585,7 @@ async function saveAdminScheduleEvent() {
         job_number: isWork ? document.getElementById("adminScheduleJobNumber").value.trim() : "",
         location,
         notes: document.getElementById("adminScheduleNotes").value.trim(),
-        employee_names: selectedAccounts.map((account) => account.display_name || account.worker_key || account.email || "Employee"),
-        employee_keys: selectedAccounts.map((account) => account.worker_key || account.display_name || account.email || ""),
-        employee_emails: selectedAccounts.map((account) => account.email || ""),
+        ...window.JgcScheduleUI.scheduleEmployeeFields(selectedAccounts, savedWorkers),
         created_by: currentUserId || null,
         created_by_name: currentWorkerDisplay
     };
