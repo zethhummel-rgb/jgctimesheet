@@ -261,6 +261,7 @@ for (const entry of ["employee schedule", "home"]) {
     await page.goto(home ? "/home.html" : "/schedule.html");
     await page.evaluate(() => { syncJgcScheduleEventToGoogle = async () => ({ ok: true }); });
     if (home) await page.evaluate(() => openHomeScheduleModal());
+    else await page.getByRole("button", { name: "+ New event", exact: true }).click();
     const start = page.getByLabel("Start date", { exact: true });
     const end = page.getByLabel("End date (optional)", { exact: true });
     await expect(start).not.toHaveValue("");
@@ -286,9 +287,12 @@ for (const calendar of [
     if (calendar.role === "admin") {
       await page.waitForFunction(() => adminDataLoaded === true);
     } else {
+      await page.getByRole("button", { name: "+ New event", exact: true }).click();
       await page.locator("#eventTitle").fill("Unfinished site visit");
       await page.locator("#eventDate").fill("2026-12-14");
       await page.locator("#eventEndDate").fill("2026-12-16");
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#scheduleForm")).toBeHidden();
     }
 
     const controls = page.locator(calendar.controls);
@@ -360,13 +364,13 @@ test("Schedule family uses one token-only shared visual source", async () => {
   expect(pageSource).not.toMatch(/\sstyle\s*=/i);
   expect(pageSource).not.toContain("styles.css");
   expect(pageSource).toContain('jgc-design-system.css?v=14');
-  expect(pageSource).toContain('schedule-design-system.css?v=9');
+  expect(pageSource).toContain('schedule-design-system.css?v=10');
   expect(pageSource).toContain('id="scheduleAgenda"');
   expect(pageSource).toMatch(/<body\b[^>]*\bjgc-system-page\b/i);
   expect(featureCss, "Schedule-only CSS must use centralized design tokens instead of page colours").not.toMatch(/#[0-9a-f]{3,8}|rgba?\(/i);
 
   expect(adminSource).toContain('admin.css?v=19');
-  expect(adminSource).toContain('schedule-design-system.css?v=9');
+  expect(adminSource).toContain('schedule-design-system.css?v=10');
   expect(adminSource).toContain('class="admin-schedule-calendar-scroll"');
   expect(adminSource).toContain("admin-schedule-day-events");
   expect(adminSource).toContain("admin-schedule-vehicle-hint");
@@ -375,7 +379,7 @@ test("Schedule family uses one token-only shared visual source", async () => {
   expect(adminCss).not.toContain(".admin-schedule-modal-backdrop");
   expect(serviceWorker).toMatch(/const JGC_RELEASE_ID = "\d+";/);
   expect(serviceWorker).toContain('"./admin.css?v=19"');
-  expect(serviceWorker).toContain('"./schedule-design-system.css?v=9"');
+  expect(serviceWorker).toContain('"./schedule-design-system.css?v=10"');
 });
 
 for (const viewport of [
@@ -858,7 +862,7 @@ test("new event saves task, job, quarter-hour times and employees once, and fail
 test("existing off-quarter times survive editing and employee time controls use the same choices", async ({ page }) => {
   await installState(page, "worker");
   await page.goto("/schedule.html", { waitUntil: "domcontentloaded" });
-  await expect(page.locator("#startTimeButton")).toBeVisible();
+  await expect(page.locator("#startTimeButton")).toHaveCount(1);
   await page.evaluate(() => {
     scheduleEvents[0].start_time = "08:10:00";
     scheduleEvents[0].end_time = "12:00:00";
@@ -924,4 +928,49 @@ test("late job loading cannot reset a newer event draft or detach an inactive jo
   await page.evaluate(async () => { finishCalendarSync({ ok: true }); await calendarSyncPending; });
   await expect(page.locator("#adminScheduleModal")).toBeHidden();
   await expect(page.locator("#adminScheduleFeedback")).toContainText("sync queued");
+});
+
+test("the Summary opens the full calendar workspace", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installState(page, "admin");
+  await page.addInitScript((userId) => {
+    localStorage.setItem("jgcPortalTheme", "light");
+    localStorage.setItem("jgcPortalTheme:" + userId, "light");
+  }, createSession("admin").user.id);
+  await page.goto("/admin.html?tab=summary");
+  await page.getByRole("link", { name: "Open full calendar" }).click();
+  await expect(page).toHaveURL(/\/schedule\.html$/);
+  await expect(page.getByRole("link", { name: "← Summary" })).toHaveAttribute("href", "admin.html?tab=summary");
+  await expect(page.locator("#calendarTitle")).toHaveText(/\d{4}/);
+  await expect(page.getByRole("button", { name: "+ New event", exact: true })).toBeVisible();
+  await expect(page.locator("#selectedDateDetails")).toContainText("Cornwall Courthouse");
+  if (process.env.JGC_SCHEDULE_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.JGC_SCHEDULE_SCREENSHOT_DIR, "calendar-summary-light.png") });
+  }
+});
+
+test("the phone calendar switches views and opens the selected event in a dialog", async ({ page }) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await installState(page);
+  await page.goto("/schedule.html");
+  await expect(page.getByRole("button", { name: "Upcoming", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Month", exact: true }).click();
+  await expect(page.locator(".schedule-calendar-scroll")).toBeVisible();
+  await expect(page.locator(".calendar-head")).toHaveCount(7);
+  expect(await page.locator(".schedule-calendar-scroll").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  const today = page.locator('#scheduleCalendar [aria-current="date"]');
+  await today.click();
+  await expect(today).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#selectedDateDetails")).toContainText("Cornwall Courthouse access panel installation");
+  await page.locator("#selectedDateDetails").getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Edit event" })).toBeVisible();
+  if (process.env.JGC_SCHEDULE_SCREENSHOT_DIR) {
+    await page.screenshot({ path: path.join(process.env.JGC_SCHEDULE_SCREENSHOT_DIR, "calendar-phone-editor.png") });
+  }
+  await expect(page.locator("#eventTitle")).toHaveValue("Cornwall Courthouse access panel installation");
+  expect(await page.locator("#scheduleForm").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.locator("#scheduleForm")).toBeHidden();
+  await page.getByRole("button", { name: "Upcoming", exact: true }).click();
+  await expect(page.locator("#scheduleAgenda")).toBeVisible();
 });

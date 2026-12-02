@@ -7,64 +7,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>JGC Schedule</title>
 <link rel="stylesheet" href="jgc-design-system.css?v=14" data-jgc-design-system="14">
-<link rel="stylesheet" href="schedule-design-system.css?v=9">
+<link rel="stylesheet" href="schedule-design-system.css?v=10">
 </head>
 <body class="schedule-page jgc-page jgc-system-page">
 <main class="page schedule-page-shell jgc-page-shell jgc-page-shell--wide">
-  <div id="adminTabs" class="admin-tabs hidden">
-    <button type="button" onclick="window.location.href='admin.html?tab=summary'">Summary</button>
-    <button type="button" onclick="window.location.href='estimating/?view=jobs'">Jobs</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=employeeProfile'">Profiles</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=timesheets'">Timesheets</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=sickDays'">Sick</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=safetyRecords'">Safety Records</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=certificates'">Certs</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=vacation'">Vacation</button>
-    <button type="button" class="active">Schedule</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=announcements'">Notices</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=toolboxTalks'">Talks</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=policies'">Policies</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=jobs'">Job List</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=workOrders'">WO</button>
-    <button type="button" onclick="window.location.href='purchase-orders-admin.html'">PO</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=equipment'">Equipment</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=contacts'">Contacts</button>
-    <button type="button" onclick="window.location.href='admin.html?tab=backups'">Backups</button>
-    <button type="button" onclick="window.location.href='accounts.html'">Accounts</button>
-  </div>
-
-  <header class="schedule-page-header jgc-page-header">
-    <div class="logo-wrap jgc-brand jgc-brand-region">
-      <img src="logo.webp" alt="John Gordon Construction logo">
-    </div>
-    <h1 class="jgc-page-title">Schedule</h1>
-    <div id="currentUser" class="small schedule-user-line jgc-page-user jgc-user-line"></div>
-  </header>
-
-  <div class="top-actions jgc-actions">
-    <button class="jgc-button" type="button" onclick="window.location.href='home.html'">Home</button>
-    <button id="adminHomeButton" type="button" class="secondary hidden jgc-button jgc-button--secondary" onclick="window.location.href='admin.html'">Admin</button>
+  <div class="schedule-workspace-actions">
+    <a id="scheduleBackLink" class="schedule-back-link" href="admin.html?tab=summary" hidden>← Summary</a>
     <button type="button" class="secondary jgc-button jgc-button--secondary" onclick="loadScheduleData()">Refresh</button>
-    <button type="button" class="secondary jgc-button jgc-button--secondary" onclick="signOut()">Logout</button>
+    <button id="newScheduleEvent" type="button" class="jgc-button" onclick="openNewScheduleEvent()">+ New event</button>
   </div>
-
-  <div id="scheduleStatus" class="small schedule-status jgc-notice">Loading schedule...</div>
+  <p id="scheduleStatus" class="small schedule-status" role="status">Loading schedule…</p>
 
   <div class="layout">
-    <section class="card jgc-panel">
-      <div class="calendar-controls jgc-actions">
-        <button type="button" class="secondary jgc-button jgc-button--secondary" onclick="changeMonth(-1)">Previous</button>
-        <div id="calendarTitle" class="calendar-title" aria-live="polite"></div>
-        <button type="button" class="secondary jgc-button jgc-button--secondary" onclick="changeMonth(1)">Next</button>
-        <button type="button" class="secondary jgc-button jgc-button--secondary" aria-controls="scheduleCalendar" title="Go to the current month" onclick="showScheduleToday()">Today</button>
+    <section id="calendarWorkspace" class="card jgc-panel schedule-calendar-panel" aria-label="Schedule calendar">
+      <div class="schedule-calendar-toolbar">
+        <div class="calendar-controls">
+          <h2 id="calendarTitle" class="calendar-title" aria-live="polite"></h2>
+          <div class="schedule-month-actions" aria-label="Month navigation">
+            <button type="button" class="secondary jgc-button jgc-button--secondary" aria-label="Previous" title="Previous month" onclick="changeMonth(-1)"><span aria-hidden="true">‹</span></button>
+            <button type="button" class="secondary jgc-button jgc-button--secondary" aria-label="Next" title="Next month" onclick="changeMonth(1)"><span aria-hidden="true">›</span></button>
+            <button type="button" class="secondary jgc-button jgc-button--secondary" onclick="showScheduleToday()">Today</button>
+          </div>
+        </div>
+        <div class="schedule-view-switch" role="group" aria-label="Calendar view">
+          <button type="button" data-schedule-view="month" aria-pressed="true" aria-controls="scheduleCalendar" onclick="setCalendarView('month')">Month</button>
+          <button type="button" data-schedule-view="agenda" aria-pressed="false" aria-controls="scheduleAgenda" onclick="setCalendarView('agenda')">Upcoming</button>
+        </div>
       </div>
       <div class="legend">
-        <span class="mine">My Schedule</span>
         <span class="work">Work</span>
-        <span class="vehicle">Equipment / Vehicle Appointment</span>
+        <span class="vehicle">Equipment</span>
         <span class="training">Training</span>
         <span class="general">General</span>
-        <span class="vacation">Approved Vacation</span>
+        <span class="vacation">Vacation</span>
       </div>
       <div class="schedule-calendar-scroll">
         <div id="scheduleCalendar" class="calendar-grid"></div>
@@ -73,71 +48,78 @@
     </section>
 
     <aside class="schedule-sidebar">
-      <section class="card jgc-panel">
-        <h2 id="selectedDateTitle">Selected Day</h2>
-        <div id="selectedDateDetails" class="detail-list small">Select a day to view schedule details.</div>
-      </section>
-
-      <section id="scheduleForm" class="card schedule-form-panel jgc-panel">
-        <h2>Add Schedule</h2>
-        <label id="titleLabel" for="eventTitle">Task / event title</label>
-        <input id="eventTitle" placeholder="e.g. Start-up meeting">
-        <label>Schedule Type</label>
-        <select id="eventType" onchange="updateScheduleTypeFields()">
-          <option value="work">Work / Job</option>
-          <option value="vehicle">Equipment / Vehicle Appointment</option>
-          <option value="training">Training</option>
-          <option value="general">General</option>
-        </select>
-
-        <label for="eventDate">Start date</label>
-        <input id="eventDate" type="date" onchange="document.getElementById('eventEndDate').min = this.value">
-
-        <label for="eventEndDate">End date (optional)</label>
-        <input id="eventEndDate" type="date">
-
-        <label for="startTime">Start time</label>
-        <input id="startTime" type="time" step="900">
-
-        <label for="endTime">End time</label>
-        <input id="endTime" type="time" step="900">
-
-        <div id="jobFields">
-          <label>Job</label>
-          <select id="jobSelect" onchange="fillSelectedJob()"></select>
-
-          <label id="jobNameLabel">Job Name</label>
-          <input id="jobName" placeholder="Job name or location">
-
-          <label>Job Number</label>
-          <input id="jobNumber" placeholder="Optional">
-        </div>
-
-        <div id="vehicleFields" class="hidden">
-          <label>Vehicle / Equipment / Trailer</label>
-          <select id="vehicleSelect" onchange="fillSelectedVehicle()"></select>
-          <label>Reason for Appointment</label>
-          <input id="maintenanceReason" placeholder="Example: oil change, tire repair, annual service">
-          <div id="vehicleOperatorHint" class="small schedule-field-hint"></div>
-        </div>
-
-        <label>Location</label>
-        <input id="location" placeholder="Optional site/location">
-
-        <label>Tag Employees</label>
-        <div id="employeeChecks" class="employee-checks"></div>
-        <p id="savedScheduleWorkers" class="small" hidden></p>
-
-        <label>Notes</label>
-        <textarea id="notes" placeholder="Optional notes for the crew"></textarea>
-
-        <div class="form-actions schedule-form-actions jgc-actions">
-          <button id="scheduleSaveButton" class="jgc-button" type="button" onclick="saveScheduleEvent()">Save Schedule</button>
-          <button type="button" class="secondary jgc-button jgc-button--secondary" onclick="clearScheduleForm()">Clear</button>
-        </div>
+      <section id="scheduleDayPanel" class="card jgc-panel schedule-day-panel" aria-labelledby="selectedDateTitle" tabindex="-1">
+        <header class="schedule-day-heading">
+          <div>
+            <p id="selectedDateWeekday" class="schedule-day-weekday"></p>
+            <h2 id="selectedDateTitle">Selected day</h2>
+          </div>
+          <button type="button" class="secondary jgc-button jgc-button--secondary" onclick="openNewScheduleEvent()">Add event</button>
+        </header>
+        <div id="selectedDateDetails" class="detail-list">Select a day to see its events.</div>
       </section>
     </aside>
   </div>
+
+  <dialog id="scheduleForm" class="schedule-form-panel" aria-labelledby="scheduleFormTitle">
+    <form id="scheduleEditor">
+      <header class="schedule-dialog-heading">
+        <h2 id="scheduleFormTitle" tabindex="-1" autofocus>New event</h2>
+        <button type="button" class="secondary jgc-button jgc-button--secondary" aria-label="Close event editor" onclick="closeScheduleEditor()">×</button>
+      </header>
+      <div class="schedule-editor-fields">
+        <div class="schedule-field-wide">
+          <label id="titleLabel" for="eventTitle">Task / event title</label>
+          <input id="eventTitle" placeholder="e.g. Start-up meeting">
+        </div>
+        <div>
+          <label for="eventType">Event type</label>
+          <select id="eventType" onchange="updateScheduleTypeFields()">
+            <option value="work">Work / Job</option>
+            <option value="vehicle">Equipment / Vehicle Appointment</option>
+            <option value="training">Training</option>
+            <option value="general">General</option>
+          </select>
+        </div>
+        <div>
+          <label for="location">Location</label>
+          <input id="location" placeholder="Site or meeting location">
+        </div>
+        <div class="schedule-editor-dates schedule-field-wide">
+          <div><label for="eventDate">Start date</label><input id="eventDate" type="date" onchange="document.getElementById('eventEndDate').min = this.value"></div>
+          <div><label for="eventEndDate">End date (optional)</label><input id="eventEndDate" type="date"></div>
+          <div><label for="startTime">Start time</label><input id="startTime" type="time" step="900"></div>
+          <div><label for="endTime">End time</label><input id="endTime" type="time" step="900"></div>
+        </div>
+        <div id="jobFields" class="schedule-editor-pair schedule-field-wide">
+          <div class="schedule-field-wide"><label for="jobSelect">Job</label><select id="jobSelect" onchange="fillSelectedJob()"></select></div>
+          <div><label id="jobNameLabel" for="jobName">Job name</label><input id="jobName" placeholder="Job name or location"></div>
+          <div><label for="jobNumber">Job number</label><input id="jobNumber"></div>
+        </div>
+        <div id="vehicleFields" class="schedule-editor-pair schedule-field-wide hidden">
+          <div><label for="vehicleSelect">Vehicle / equipment / trailer</label><select id="vehicleSelect" onchange="fillSelectedVehicle()"></select></div>
+          <div><label for="maintenanceReason">Reason for appointment</label><input id="maintenanceReason" placeholder="e.g. Annual service"></div>
+          <div id="vehicleOperatorHint" class="small schedule-field-hint schedule-field-wide"></div>
+        </div>
+        <fieldset class="schedule-employee-field schedule-field-wide">
+          <legend>Tag employees</legend>
+          <div id="employeeChecks" class="employee-checks"></div>
+          <p id="savedScheduleWorkers" class="small" hidden></p>
+        </fieldset>
+        <div class="schedule-field-wide">
+          <label for="notes">Notes</label>
+          <textarea id="notes" placeholder="Optional notes for the crew"></textarea>
+        </div>
+      </div>
+      <footer class="schedule-dialog-footer">
+        <p id="scheduleEditorStatus" class="small" role="status"></p>
+        <div class="schedule-form-actions jgc-actions">
+          <button type="button" class="secondary jgc-button jgc-button--secondary" onclick="closeScheduleEditor()">Cancel</button>
+          <button id="scheduleSaveButton" class="jgc-button" type="submit">Save Schedule</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
 </main>
 
 <script src="vendor/supabase-js.min.js?v=1" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';"></script>
@@ -162,13 +144,77 @@ let selectedDate = new Date();
 let currentUserId = "";
 let editingScheduleEventId = "";
 
-document.getElementById("currentUser").textContent = "Signed in as: " + currentWorkerDisplay;
-document.getElementById("adminHomeButton").classList.toggle("hidden", !isAdmin);
-document.getElementById("adminTabs").classList.toggle("hidden", !isAdmin);
+const scheduleEditor = document.getElementById("scheduleForm");
+const scheduleSaveButton = document.getElementById("scheduleSaveButton");
+const scheduleCompactView = window.matchMedia("(orientation: portrait) and (max-width: 960px)");
+let chosenCalendarView = null;
+let scheduleSaving = false;
+let scheduleDayFocusDate = "";
+
+document.getElementById("scheduleBackLink").hidden = !isAdmin;
 
 function setStatus(message) {
-  document.getElementById("scheduleStatus").textContent = message || "";
+  const status = document.getElementById(scheduleEditor.open ? "scheduleEditorStatus" : "scheduleStatus");
+  status.textContent = message || "";
 }
+
+function renderCalendarView() {
+  const view = chosenCalendarView || (scheduleCompactView.matches ? "agenda" : "month");
+  document.getElementById("calendarWorkspace").dataset.view = view;
+  document.querySelectorAll("[data-schedule-view]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.scheduleView === view));
+  });
+}
+
+function setCalendarView(view) {
+  chosenCalendarView = view;
+  renderCalendarView();
+}
+
+function openScheduleEditor(title) {
+  document.getElementById("scheduleFormTitle").textContent = title;
+  document.getElementById("scheduleEditorStatus").textContent = "";
+  if (!scheduleEditor.open) {
+    scheduleEditor.showModal();
+    if (title === "New event" && !scheduleCompactView.matches) document.getElementById("eventTitle").focus();
+  }
+}
+
+function openNewScheduleEvent() {
+  if (scheduleSaving) return;
+  clearScheduleForm();
+  openScheduleEditor("New event");
+}
+
+function closeScheduleEditor() {
+  if (!scheduleSaving) scheduleEditor.close();
+}
+
+scheduleEditor.addEventListener("cancel", (event) => {
+  if (scheduleSaving) event.preventDefault();
+});
+scheduleEditor.addEventListener("close", () => {
+  JgcScheduleUI.closeTimePicker();
+  if (document.activeElement === document.body) {
+    document.getElementById("scheduleDayPanel").focus({ preventScroll: true });
+  }
+});
+document.getElementById("scheduleEditor").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (scheduleSaving) return;
+  scheduleSaving = true;
+  scheduleSaveButton.disabled = true;
+  try {
+    await saveScheduleEvent();
+  } catch (error) {
+    setStatus(error.message || "The event could not be saved.");
+  } finally {
+    scheduleSaving = false;
+    scheduleSaveButton.disabled = false;
+  }
+});
+scheduleCompactView.addEventListener("change", renderCalendarView);
+renderCalendarView();
 
 async function getCurrentUserId() {
   if (currentUserId || !supabaseClient) {
@@ -305,21 +351,24 @@ function eventTouchesDate(event, dateValue) {
 
 function changeMonth(offset) {
   calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + offset, 1);
+  selectedDate = new Date(calendarMonth);
   renderCalendar();
+  renderSelectedDate();
 }
 
 function showScheduleToday() {
-  calendarMonth = new Date();
+  selectedDate = new Date();
+  calendarMonth = new Date(selectedDate);
   renderCalendar();
+  renderSelectedDate();
 }
 
 function selectDate(value) {
   selectedDate = makeLocalDate(value);
-  document.getElementById("eventDate").value = value;
-  document.getElementById("eventEndDate").min = value;
+  scheduleDayFocusDate = value;
   renderCalendar();
   renderSelectedDate();
-  document.getElementById("scheduleForm").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (scheduleCompactView.matches) document.getElementById("scheduleDayPanel").scrollIntoView({ block: "nearest" });
 }
 
 function renderJobOptions() {
@@ -643,11 +692,10 @@ function buildScheduleAgendaItems() {
 
 function selectScheduleAgendaDate(value) {
   selectedDate = makeLocalDate(value);
-  document.getElementById("eventDate").value = value;
-  document.getElementById("eventEndDate").min = value;
+  calendarMonth = new Date(selectedDate);
   renderCalendar();
   renderSelectedDate();
-  document.querySelector(".schedule-sidebar").scrollIntoView({ behavior: "smooth", block: "start" });
+  document.getElementById("scheduleDayPanel").focus();
 }
 
 function renderScheduleAgenda() {
@@ -655,7 +703,7 @@ function renderScheduleAgenda() {
   const items = buildScheduleAgendaItems();
 
   if (!items.length) {
-    list.innerHTML = '<div class="admin-agenda-toolbar"><strong>Upcoming Schedule</strong></div><div class="small">No upcoming schedule items found.</div>';
+    list.innerHTML = '<p class="schedule-empty">No upcoming events.</p>';
     return;
   }
 
@@ -666,7 +714,6 @@ function renderScheduleAgenda() {
   }, {});
 
   list.innerHTML = `
-    <div class="admin-agenda-toolbar"><strong>Upcoming Schedule</strong></div>
     ${Object.keys(groups).map((dateValue) => `
       <div class="admin-agenda-day-group">
         <div class="admin-agenda-day-header">${escapeHtml(formatScheduleAgendaDayHeader(dateValue))}</div>
@@ -679,9 +726,8 @@ function renderScheduleAgenda() {
               <span class="admin-agenda-meta">${escapeHtml(item.meta)}</span>
             </span>
           `;
-          return item.source === "schedule"
-            ? `<button type="button" class="admin-agenda-item ${escapeHtml(item.type)}" onclick="selectScheduleAgendaDate('${escapeHtml(item.date)}')">${content}</button>`
-            : `<div class="admin-agenda-item ${escapeHtml(item.type)}">${content}</div>`;
+
+          return `<button type="button" class="admin-agenda-item ${escapeHtml(item.type)}" onclick="selectScheduleAgendaDate('${escapeHtml(item.date)}')">${content}</button>`;
         }).join("")}
       </div>
     `).join("")}
@@ -703,7 +749,7 @@ function renderCalendar() {
   title.textContent = first.toLocaleDateString("en-CA", { month: "long", year: "numeric" });
 
   for (let i = 0; i < first.getDay(); i++) {
-    html += '<button type="button" class="day muted" tabindex="-1"></button>';
+    html += '<div class="day muted" aria-hidden="true"></div>';
   }
 
   for (let day = 1; day <= last.getDate(); day++) {
@@ -711,7 +757,7 @@ function renderCalendar() {
     const dateValue = formatDateValue(date);
     const dayEvents = getEventsForDate(dateValue);
     const dayVacations = getVacationsForDate(dateValue);
-    const items = dayEvents.slice(0, 3).map((event) => {
+    const items = dayEvents.slice(0, 2).map((event) => {
       const type = getEventType(event);
       const syncClass = getJgcScheduleSyncClass(event) === "synced" ? "synced" : "unsynced";
       const syncLabel = getJgcScheduleSyncLabel(event);
@@ -720,22 +766,32 @@ function renderCalendar() {
         (timeText ? '<span class="schedule-event-time">' + escapeHtml(timeText) + '</span>' : "") +
         '<span class="schedule-event-title">' + escapeHtml(getEventDisplayTitle(event)) + '</span>';
       return '<div class="day-item ' + escapeHtml(type) + '" title="' + escapeHtml([timeText, getEventDisplayTitle(event)].filter(Boolean).join(" · ")) + '">' + label + '</div>';
-    }).concat(dayVacations.slice(0, 2).map((request) => {
+    }).concat(dayVacations.slice(0, Math.max(0, 2 - dayEvents.length)).map((request) => {
       return '<div class="day-item vacation">' +
         '<span class="schedule-sync-dot ' + (getJgcScheduleSyncClass(request) === "synced" ? "synced" : "unsynced") + '" title="' + escapeHtml(getJgcScheduleSyncLabel(request)) + '"></span>' +
         escapeHtml(request.worker_display_name || request.worker_name || "Vacation") + '</div>';
     })).join("");
-    const moreCount = dayEvents.length + dayVacations.length - Math.min(dayEvents.length, 3) - Math.min(dayVacations.length, 2);
+    const count = dayEvents.length + dayVacations.length;
+    const moreCount = Math.max(0, count - 2);
+    const label = date.toLocaleDateString("en-CA", { weekday: "long", month: "long", day: "numeric", year: "numeric" })
+      + (count ? `, ${count} scheduled` : "");
 
     html += `
-      <button type="button" class="day ${selectedValue === dateValue ? "selected" : ""}"${dateValue === todayValue ? ' aria-current="date"' : ""} onclick="selectDate('${dateValue}')">
+      <button type="button" class="day ${selectedValue === dateValue ? "selected" : ""}"${dateValue === todayValue ? ' aria-current="date"' : ""} data-date="${dateValue}" aria-label="${escapeHtml(label)}" aria-pressed="${selectedValue === dateValue}" onclick="selectDate('${dateValue}')">
         <div class="day-number">${day}</div>
-        <div class="day-list">${items}${moreCount ? '<div class="small">+' + moreCount + ' more</div>' : ""}</div>
+        <div class="day-list">${items}${moreCount ? '<div class="schedule-day-more">+' + moreCount + ' more</div>' : ""}</div>
+        ${count ? '<span class="schedule-day-count" aria-hidden="true">' + count + '</span>' : ""}
       </button>
     `;
   }
 
+  const trailingDays = 6 - last.getDay();
+  html += '<div class="day muted" aria-hidden="true"></div>'.repeat(trailingDays);
   calendar.innerHTML = html;
+  if (scheduleDayFocusDate) {
+    calendar.querySelector(`[data-date="${scheduleDayFocusDate}"]`)?.focus({ preventScroll: true });
+    scheduleDayFocusDate = "";
+  }
 }
 
 function renderSelectedDate() {
@@ -744,19 +800,21 @@ function renderSelectedDate() {
   const vacations = getVacationsForDate(dateValue);
   const list = document.getElementById("selectedDateDetails");
 
-  document.getElementById("selectedDateTitle").textContent = formatDisplayDate(dateValue);
+  document.getElementById("selectedDateWeekday").textContent = selectedDate.toLocaleDateString("en-CA", { weekday: "long" });
+  document.getElementById("selectedDateTitle").textContent = selectedDate.toLocaleDateString("en-CA", { month: "short", day: "numeric", year: "numeric" });
 
   if (!events.length && !vacations.length) {
-    list.innerHTML = '<div class="small">Nothing scheduled for this day.</div>';
+    list.innerHTML = '<p class="schedule-empty">Nothing scheduled for this day.</p>';
     return;
   }
 
   const eventHtml = events.map((event) => `
     <div class="detail-item">
-      <div class="detail-title"><span class="chip ${escapeHtml(getEventType(event))}-chip">${escapeHtml(getEventTypeLabel(getEventType(event)))}</span> ${escapeHtml(getEventDisplayTitle(event))}</div>
+      <div><span class="chip ${escapeHtml(getEventType(event))}-chip">${escapeHtml(getEventTypeLabel(getEventType(event)))}</span></div>
+      <h3 class="detail-title">${escapeHtml(getEventDisplayTitle(event))}</h3>
       <div class="detail-meta">
         ${escapeHtml(JgcScheduleUI.eventWhen(event))}<br>
-        ${event.job_number ? "Job #: " + escapeHtml(event.job_number) + "<br>" : ""}
+        ${event.job_number ? "Job " + escapeHtml(event.job_number) + "<br>" : ""}
         ${event.location ? "Location: " + escapeHtml(event.location) + "<br>" : ""}
         ${event.maintenance_reason ? "Reason: " + escapeHtml(event.maintenance_reason) + "<br>" : ""}
         ${event.employee_names && event.employee_names.length ? "Crew: " + escapeHtml(event.employee_names.join(", ")) + "<br>" : ""}
@@ -772,8 +830,9 @@ function renderSelectedDate() {
 
   const vacationHtml = vacations.map((request) => `
     <div class="detail-item">
-      <div class="detail-title">Vacation - ${escapeHtml(request.worker_display_name || request.worker_name || "")}</div>
-      <div class="detail-meta">${escapeHtml(formatDisplayDate(request.start_date))} to ${escapeHtml(formatDisplayDate(request.end_date || request.start_date))}</div>
+      <div><span class="chip vacation-chip">Vacation</span></div>
+      <h3 class="detail-title">${escapeHtml(request.worker_display_name || request.worker_name || "Employee")}</h3>
+      <div class="detail-meta">${escapeHtml(formatDisplayDate(request.start_date))}${request.end_date && request.end_date !== request.start_date ? ' to ' + escapeHtml(formatDisplayDate(request.end_date)) : ''}</div>
     </div>
   `).join("");
 
@@ -937,8 +996,7 @@ function editScheduleEvent(id) {
 
   renderCalendar();
   renderSelectedDate();
-  document.getElementById("scheduleForm").scrollIntoView({ behavior: "smooth", block: "start" });
-  setStatus("Editing schedule item for " + JgcScheduleUI.dateRange(event, formatDisplayDate) + ".");
+  openScheduleEditor("Edit event");
 }
 
 function buildScheduleAnnouncementBody(event, account) {
@@ -1100,7 +1158,8 @@ async function saveScheduleEvent() {
   }
 
   if (!eventDate) {
-    alert("Choose a date for this schedule event.");
+    setStatus("Choose a date for this event.");
+    document.getElementById("eventDate").focus();
     return;
   }
 
@@ -1111,12 +1170,14 @@ async function saveScheduleEvent() {
   }
 
   if (!displayName) {
-    alert("Enter at least a name, job, title, or location for this schedule event.");
+    setStatus("Enter an event title or choose a job.");
+    document.getElementById("eventTitle").focus();
     return;
   }
 
   if (eventType === "vehicle" && !maintenanceReason) {
-    alert("Enter the reason for the equipment or vehicle appointment.");
+    setStatus("Enter the reason for the equipment or vehicle appointment.");
+    document.getElementById("maintenanceReason").focus();
     return;
   }
 
@@ -1143,7 +1204,7 @@ async function saveScheduleEvent() {
   const isEditing = Boolean(editingScheduleEventId);
 
   if (isDuplicateScheduleEvent(record, editingScheduleEventId)) {
-    alert("That employee already has a schedule event for the same day and time.");
+    setStatus("That employee already has an event for the same day and time.");
     return;
   }
 
@@ -1164,8 +1225,7 @@ async function saveScheduleEvent() {
   const { data, error } = await query;
 
   if (error) {
-    alert("Schedule could not be saved: " + (error.message || "Make sure the updated schedule setup SQL has been run."));
-    setStatus("Schedule save failed: " + (error.message || "Supabase setup error."));
+    setStatus("Event could not be saved. " + (error.message || "Try again."));
     return;
   }
 
@@ -1185,6 +1245,7 @@ async function saveScheduleEvent() {
   }
   selectedDate = makeLocalDate(data.event_date || eventDate);
   calendarMonth = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+  scheduleEditor.close();
   clearScheduleForm();
   await loadScheduleData();
   setStatus(syncResult.ok
@@ -1236,7 +1297,7 @@ async function loadScheduleData() {
     setStatus("Schedule could not load from Supabase: " + (scheduleResult.error.message || "Run the updated schedule setup SQL."));
   } else {
     scheduleEvents = scheduleResult.data || [];
-    setStatus("Schedule loaded.");
+    setStatus("");
   }
 
   vacationRequests = vacationResult.data || [];
@@ -1246,14 +1307,10 @@ async function loadScheduleData() {
   renderJobOptions();
   renderVehicleOptions();
   renderEmployeeChecks();
-  clearScheduleForm();
+  if (!scheduleEditor.open) clearScheduleForm();
   renderCalendar();
   renderScheduleAgenda();
   renderSelectedDate();
-}
-
-async function signOut() {
-  await signOutJgc(supabaseClient);
 }
 
 loadScheduleData();
