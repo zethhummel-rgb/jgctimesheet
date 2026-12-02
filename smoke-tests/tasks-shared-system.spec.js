@@ -249,3 +249,36 @@ test("embedded Admin Tasks keeps the shared layout without duplicate portal chro
   await expect(page.locator(".task-card")).toHaveCount(2);
   expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(391);
 });
+
+test("editing a task preserves former assignees outside the active choices", async ({ page }) => {
+  await installState(page);
+  let saved;
+  await page.route("https://xnrljkkszoimegfivlya.supabase.co/rest/v1/tasks?*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    saved = route.request().postDataJSON();
+    await route.fulfill({ status: 204 });
+  });
+  await page.goto("/tasks.html", { waitUntil: "load" });
+  await populateTasks(page);
+  await page.evaluate(() => {
+    const active = {id:"active-worker", profile_id:"active-profile", approved:true, display_name:"Current Employee", worker_key:"current employee"};
+    const inactive = {id:"former-worker", profile_id:"former-profile", approved:false, display_name:"Former Employee", worker_key:"former employee"};
+    // Staff can read only their own profile. The approved worker directory still offers coworkers.
+    taskAssignees = buildTaskAssignees([], [active, inactive]);
+    Object.assign(tasks[0], {
+      assigned_to:"former-profile",
+      assigned_to_ids:["former-profile"],
+      assigned_to_name:"Former Employee",
+      assigned_to_names:["Former Employee"]
+    });
+    renderTaskFormOptions();
+    return editTask(tasks[0].id);
+  });
+  await expect(page.locator("#taskAssignedToList")).toContainText("Current Employee");
+  await expect(page.locator("#taskAssignedToList")).not.toContainText("Former Employee");
+  await expect(page.locator("#taskSavedAssignees")).toHaveText("Previously assigned: Former Employee");
+  await page.locator("#taskAssignedToList").getByLabel("Current Employee").check();
+  await page.locator("#taskSaveButton").click();
+  await expect.poll(() => saved?.assigned_to_ids).toEqual(["active-profile", "former-profile"]);
+  expect(saved.assigned_to_names).toEqual(["Current Employee", "Former Employee"]);
+});

@@ -119,13 +119,22 @@
     return cacheKey("editorDraft:" + (listId || "new"));
   }
 
+  function getJobNoteMemberIdsForSave() {
+    const checked = Array.from(elements.memberGrid.querySelectorAll('input[type="checkbox"]:checked'))
+      .map(function (input) { return input.value; });
+    return checked.concat(getPreviouslyTaggedMembers().map(function (member) { return member.profile_id; }));
+  }
+
+  function getPreviouslyTaggedMembers() {
+    const active = getJobNoteActiveMemberIds();
+    return membersFor(elements.listId.value).filter(function (member) { return !active.has(member.profile_id); });
+  }
+
   function captureEditorDraft() {
     return {
       title: String(elements.title.value || "").trim(),
       jobId: elements.job.value || "",
-      memberIds: Array.from(elements.memberGrid.querySelectorAll('input[type="checkbox"]:checked')).map(function (input) {
-        return input.value;
-      }),
+      memberIds: getJobNoteMemberIdsForSave(),
       items: readItemEditor(),
       reminders: state.editingReminders.map(function (reminder) {
         return Object.assign({}, reminder);
@@ -261,11 +270,11 @@
     });
   }
 
-  function loadCache() {
+  function loadCache(keepWorkerDirectory = false) {
     const cached = readJson(cacheKey("data"), {});
     state.profile = cached.profile || state.profile;
     state.jobs = Array.isArray(cached.jobs) ? cached.jobs : [];
-    state.workers = Array.isArray(cached.workers) ? cached.workers : [];
+    if (!keepWorkerDirectory) state.workers = Array.isArray(cached.workers) ? cached.workers : [];
     state.lists = Array.isArray(cached.lists) ? cached.lists : [];
     state.members = Array.isArray(cached.members) ? cached.members : [];
     state.items = Array.isArray(cached.items) ? cached.items : [];
@@ -390,7 +399,16 @@
     queueCheckpointSave();
   }
 
+  function getJobNoteActiveMemberIds() {
+    return new Set(state.workers.map(function (worker) { return worker.profile_id; }));
+  }
+
   function renderMemberSelector(selectedIds, disabled) {
+    const previous = getPreviouslyTaggedMembers();
+    elements.savedMembers.hidden = previous.length === 0;
+    elements.savedMembers.textContent = previous.length
+      ? "Previously tagged: " + previous.map(function (member) { return member.display_name || member.worker_key || "Employee"; }).join(", ")
+      : "";
     const selected = new Set(selectedIds || []);
     elements.memberGrid.innerHTML = state.workers.length
       ? state.workers.map(function (worker) {
@@ -809,13 +827,14 @@
   }
 
   async function syncMembers(list, selectedIds) {
+    const active = getJobNoteActiveMemberIds();
     const checked = new Set(selectedIds || []);
     checked.add(list.created_by);
     const existing = membersFor(list.id);
     const existingIds = new Set(existing.map(function (member) { return member.profile_id; }));
-    const toAdd = Array.from(checked).filter(function (profileId) { return profileId && !existingIds.has(profileId); });
+    const toAdd = Array.from(checked).filter(function (profileId) { return active.has(profileId) && !existingIds.has(profileId); });
     const toRemove = existing.filter(function (member) {
-      return member.profile_id !== list.created_by && !checked.has(member.profile_id);
+      return member.profile_id !== list.created_by && active.has(member.profile_id) && !checked.has(member.profile_id);
     });
 
     if (toAdd.length) {
@@ -1304,6 +1323,13 @@
     }
   }
 
+  async function loadJobNoteWorkers() {
+    const { data, error } = await window.JGCEmployeeFeatureAccess.loadWorkersForFeature(state.client, "job_notes");
+    const selection = elements.modal.hidden ? null : getJobNoteMemberIdsForSave();
+    state.workers = error ? [] : (data || []).filter(function (worker) { return worker.profile_id; });
+    if (selection) renderMemberSelector(selection, !state.editorEditable);
+  }
+
   async function loadProfileAndReferences() {
     const results = await Promise.all([
       state.client.from("profiles")
@@ -1314,7 +1340,7 @@
         .select("id,customer,job_number,job_name,job_type,site_name,address,document_link,document_link_label,active")
         .eq("active", true)
         .order("job_number"),
-      window.JGCEmployeeFeatureAccess.loadWorkersForFeature(state.client, "job_notes")
+      loadJobNoteWorkers()
     ]);
     if (results[0].error) {
       throw results[0].error;
@@ -1322,9 +1348,6 @@
     state.profile = results[0].data;
     if (!results[1].error) {
       state.jobs = results[1].data || [];
-    }
-    if (!results[2].error) {
-      state.workers = (results[2].data || []).filter(function (worker) { return worker.profile_id; });
     }
     renderIdentity();
     renderReferenceOptions();
@@ -1361,7 +1384,7 @@
       updateStatusBadges();
       scheduleReminderExpiryRefresh();
     } catch (error) {
-      loadCache();
+      loadCache(true);
       renderCards();
       updateStatusBadges();
       scheduleReminderExpiryRefresh();
@@ -1479,7 +1502,10 @@
 
   function bindEvents() {
     elements.newButton.addEventListener("click", function () { openModal(""); });
-    elements.syncButton.addEventListener("click", refreshData);
+    elements.syncButton.addEventListener("click", async function () {
+      if (state.online && state.client) await loadJobNoteWorkers();
+      await refreshData();
+    });
     elements.closeButton.addEventListener("click", closeEditor);
     elements.modal.addEventListener("click", function (event) {
       if (event.target === elements.modal) {
@@ -1635,6 +1661,7 @@
     elements.addReminder = byId("jobListAddReminder");
     elements.reminderChips = byId("jobListReminderChips");
     elements.memberGrid = byId("jobListMembers");
+    elements.savedMembers = byId("jobListSavedMembers");
     elements.itemEditor = byId("jobListItemEditor");
     elements.addItem = byId("jobListAddItem");
     elements.autosaveStatus = byId("jobListAutosaveStatus");

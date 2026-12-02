@@ -68,10 +68,15 @@
     state.editing = record;
     const payload = record?.version.payload || {};
     const sent = record && record.writeup.status !== "draft";
-    const employees = state.employees.slice();
-    if (record && !employees.some(e => e.id === record.writeup.employee_profile_id)) employees.unshift({ id: record.writeup.employee_profile_id, display_name: record.writeup.employee_name });
-    $("writeupEmployee").innerHTML = '<option value="">Choose an employee</option>' + employees.map(e => `<option value="${W.escape(e.id)}">${W.escape(e.display_name || e.email)}</option>`).join("");
-    $("writeupEmployee").value = record?.writeup.employee_profile_id || "";
+    const picker = $("writeupEmployee");
+    picker.innerHTML = '<option value="">Choose an employee</option>' + state.employees.map(e => `<option value="${W.escape(e.id)}">${W.escape(e.display_name || e.email)}</option>`).join("");
+    if (record && !state.employees.some(e => e.id === record.writeup.employee_profile_id)) {
+      const savedEmployee = new Option(record.writeup.employee_name + " (recorded employee)", record.writeup.employee_profile_id);
+      savedEmployee.disabled = true;
+      savedEmployee.hidden = true;
+      picker.add(savedEmployee);
+    }
+    picker.value = record?.writeup.employee_profile_id || "";
     $("writeupEmployee").disabled = Boolean(sent);
     $("writeupCategories").innerHTML = W.CATEGORIES.map(([key, text]) => `<label class="writeup-chip"><input type="checkbox" value="${key}" ${(payload.categories || []).includes(key) ? "checked" : ""}><span>${W.escape(text)}</span></label>`).join("");
     $("writeupCustom").value = payload.custom_issue || "";

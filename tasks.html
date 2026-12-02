@@ -81,6 +81,7 @@
       <div class="field full jgc-field jgc-field--full">
         <label class="jgc-label">Assigned To</label>
         <div id="taskAssignedToList" class="assignee-checklist"></div>
+        <p id="taskSavedAssignees" class="small" hidden></p>
         <div class="small jgc-muted">Optional. Select one or more workers, or leave blank for unassigned.</div>
       </div>
 
@@ -538,7 +539,7 @@ function buildTaskAssignees(profileRows, labourRows) {
   }
 
   (profileRows || []).forEach((profile) => {
-    if (hiddenProfileIds.has(profile.id) || isHiddenTaskAssignee(profile)) {
+    if (profile.account_status !== "approved" || hiddenProfileIds.has(profile.id) || isHiddenTaskAssignee(profile)) {
       return;
     }
 
@@ -559,13 +560,14 @@ function buildTaskAssignees(profileRows, labourRows) {
     });
   });
 
+  const unavailableProfileIds = new Set((profileRows || []).filter((profile) => profile.account_status !== "approved").map((profile) => profile.id));
   (labourRows || []).forEach((workerRow) => {
-    if ((workerRow.profile_id && hiddenProfileIds.has(workerRow.profile_id)) || isHiddenTaskAssignee(workerRow)) {
+    const profileId = workerRow.profile_id || null;
+    if (workerRow.approved === false || hiddenProfileIds.has(profileId) || unavailableProfileIds.has(profileId) || isHiddenTaskAssignee(workerRow)) {
       return;
     }
 
     const name = workerRow.display_name || workerRow.worker_key || "WO Worker";
-    const profileId = workerRow.profile_id || null;
     upsertAssignee({
       value: "wo:" + (workerRow.id || normalizeWorkerName(name)),
       profileId,
@@ -583,6 +585,29 @@ function buildTaskAssignees(profileRows, labourRows) {
   return result;
 }
 
+function findTaskAssigneeByName(name) {
+  const key = normalizeWorkerName(name);
+  return taskAssignees.find((assignee) => [getAssigneeName(assignee), assignee.workerKey, assignee.email]
+    .some((alias) => key && normalizeWorkerName(alias) === key));
+}
+
+function getSavedTaskAssignees(task) {
+  if (!task) return { profileIds: [], names: [] };
+  const activeIds = new Set(taskAssignees.map((assignee) => assignee.profileId));
+  return {
+    profileIds: getTaskAssignedProfileIds(task).filter((id) => !activeIds.has(id)),
+    names: getTaskAssignedNames(task).filter((name) => !findTaskAssigneeByName(name))
+  };
+}
+
+function showSavedTaskAssignees(task) {
+  const { profileIds, names } = getSavedTaskAssignees(task);
+  const note = document.getElementById("taskSavedAssignees");
+  note.hidden = !profileIds.length && !names.length;
+  note.textContent = names.length ? "Previously assigned: " + names.join(", ")
+    : profileIds.length ? "Previously recorded assignments are kept on this task." : "";
+}
+
 function getTaskAssigneeValues(task) {
   const values = new Set();
 
@@ -594,8 +619,7 @@ function getTaskAssigneeValues(task) {
   });
 
   getTaskAssignedNames(task).forEach((name) => {
-    const assignedName = normalizeWorkerName(name);
-    const nameMatch = taskAssignees.find((item) => normalizeWorkerName(getAssigneeName(item)) === assignedName);
+    const nameMatch = findTaskAssigneeByName(name);
     if (nameMatch) {
       values.add(nameMatch.value);
     }
@@ -764,6 +788,7 @@ function clearTaskForm() {
   document.getElementById("taskPriority").value = "";
   document.getElementById("taskDueDate").value = "";
   setTaskAssigneeValues([]);
+  showSavedTaskAssignees(null);
   document.getElementById("taskCategory").value = "";
   document.getElementById("taskJobName").value = "";
   document.getElementById("taskJobNumber").value = "";
@@ -789,6 +814,7 @@ async function editTask(id) {
   document.getElementById("taskPriority").value = task.priority || "";
   document.getElementById("taskDueDate").value = task.due_date || "";
   setTaskAssigneeValues(getTaskAssigneeValues(task));
+  showSavedTaskAssignees(task);
   document.getElementById("taskCategory").value = task.category || "";
   document.getElementById("taskJobName").value = task.job_name || "";
   document.getElementById("taskJobNumber").value = task.job_number || "";
@@ -804,8 +830,10 @@ async function saveTask() {
   const status = document.getElementById("taskStatus").value || "open";
   const priority = document.getElementById("taskPriority").value || null;
   const dueDate = document.getElementById("taskDueDate").value || null;
-  const assignedProfileIds = getSelectedAssignedProfileIds();
-  const assignedNames = getSelectedAssignedNames();
+  const originalTask = tasks.find((task) => task.id === editingTaskId);
+  const savedAssignees = getSavedTaskAssignees(originalTask);
+  const assignedProfileIds = [...new Set(getSelectedAssignedProfileIds().concat(savedAssignees.profileIds))];
+  const assignedNames = [...new Set(getSelectedAssignedNames().concat(savedAssignees.names))];
   const category = document.getElementById("taskCategory").value || null;
   const jobName = document.getElementById("taskJobName").value.trim();
   const jobNumber = document.getElementById("taskJobNumber").value.trim();
@@ -976,16 +1004,25 @@ async function loadTasks() {
   renderTasks();
 }
 
-async function ensureTaskFormDataLoaded() {
-  if (taskFormDataLoaded || !supabaseClient) return;
+async function ensureTaskFormDataLoaded(refreshWorkers = false) {
+  if ((taskFormDataLoaded && !refreshWorkers) || !supabaseClient) return;
   if (taskFormDataPromise) return taskFormDataPromise;
 
   taskFormDataLoading = true;
   setTaskFormStatus("Loading employee and job choices...");
   taskFormDataPromise = (async () => {
     try {
-      await Promise.all([loadProfiles(), loadJobs()]);
+      const previousSelection = getSelectedAssignedRecords().map((assignee) => assignee.value);
+      const originalTask = tasks.find((task) => task.id === editingTaskId);
+      const savedAssignees = getSavedTaskAssignees(originalTask);
+      await Promise.all([loadProfiles(), taskFormDataLoaded ? Promise.resolve() : loadJobs()]);
       renderTaskFormOptions();
+      const restoredSelection = getTaskAssigneeValues({
+        assigned_to_ids: savedAssignees.profileIds,
+        assigned_to_names: savedAssignees.names
+      });
+      setTaskAssigneeValues(previousSelection.concat(restoredSelection));
+      showSavedTaskAssignees(originalTask);
       taskFormDataLoaded = true;
       setTaskFormStatus("");
     } finally {
@@ -1013,6 +1050,9 @@ async function ensureTaskListLoaded(forceRefresh) {
 function openTaskList(forceRefresh) {
   const details = document.getElementById("taskListDetails");
   if (details) details.open = true;
+  if (forceRefresh && taskFormDataLoaded) {
+    return Promise.all([ensureTaskListLoaded(true), ensureTaskFormDataLoaded(true)]);
+  }
   return ensureTaskListLoaded(Boolean(forceRefresh));
 }
 
