@@ -31,7 +31,9 @@ function getCertificateDaysUntilExpiry(expiryDate) {
 }
 
 function getCertificateExpiryAlerts() {
+    const inactive = getInactiveCertificateWorkerKeys(accounts);
     return splitCertificateRenewals(certificates).current
+        .filter((certificate) => !inactive.has(normalizeWorkerName(certificate.worker_name)))
         .map((certificate) => ({
             ...certificate,
             daysUntilExpiry: getCertificateDaysUntilExpiry(certificate.expiry_date)
@@ -104,6 +106,7 @@ function renderCertificateExpiryAlerts() {
 }
 
 async function processCertificateExpiryNotifications() {
+    if (!accounts.length) return;
     renderCertificateExpiryAlerts();
 
     const alertsToSend = getCertificateExpiryAlerts().filter((certificate) => !hasCertificateNotification(certificate));
@@ -213,6 +216,7 @@ function renderAdminCertificateTable(rows, historical = false) {
         return '<p class="jgc-archive__empty">No certificates in this section.</p>';
     }
 
+    const inactive = getInactiveCertificateWorkerKeys(accounts);
     return `
         <div class="table-wrap jgc-table-wrap">
             <table class="jgc-table">
@@ -221,10 +225,10 @@ function renderAdminCertificateTable(rows, historical = false) {
                 </thead>
                 <tbody>
                     ${rows.map((certificate) => {
-                        const status = historical ? "Previous copy" : getCertificateStatus(certificate.expiry_date);
+                        const status = historical ? "Previous copy" : getAdminCertificateStatus(certificate, inactive);
                         const tone = status === "Expired" ? "jgc-badge--danger"
                             : status === "Expiring Soon" ? "jgc-badge--warning"
-                                : "jgc-badge--success";
+                                : status === "Valid" ? "jgc-badge--success" : "jgc-badge--info";
                         return `
                             <tr>
                                 <td>${escapeHtml(certificate.certificate_name)}</td>
@@ -312,6 +316,12 @@ function renderCertificateEmployeeGroups(rows, openGroups, history) {
     }).join("")}</div>`;
 }
 
+function getAdminCertificateStatus(certificate, inactive) {
+    return inactive.has(normalizeWorkerName(certificate.worker_name))
+        ? "Inactive"
+        : getCertificateStatus(certificate.expiry_date);
+}
+
 function renderCertificates() {
     const workerFilter = document.getElementById("certificateWorkerFilter").value.trim().toLowerCase();
     const statusFilter = document.getElementById("certificateStatusFilter").value;
@@ -319,9 +329,10 @@ function renderCertificates() {
     renderCertificateExpiryAlerts();
     renderCertificateTrainingMatrix();
     const { current, history } = splitCertificateRenewals(certificates);
+    const inactive = getInactiveCertificateWorkerKeys(accounts);
     const filtered = current.filter((certificate) => {
         const worker = String(certificate.worker_name || "").toLowerCase();
-        const status = getCertificateStatus(certificate.expiry_date);
+        const status = getAdminCertificateStatus(certificate, inactive);
         return (!workerFilter || worker.includes(workerFilter)) && (!statusFilter || status === statusFilter);
     });
 
@@ -430,8 +441,10 @@ function renderCertificateTrainingMatrix() {
 
     const workerNamesByKey = {};
     const hiddenWorkerKeys = getTrainingMatrixHiddenWorkerKeys();
+    const inactive = getInactiveCertificateWorkerKeys(accounts);
     const visibleCertificates = splitCertificateRenewals(certificates).current.filter((certificate) =>
-        !isHiddenTrainingMatrixWorker(certificate.worker_name, hiddenWorkerKeys)
+        !isHiddenTrainingMatrixWorker(certificate.worker_name, hiddenWorkerKeys) &&
+        !inactive.has(normalizeWorkerName(certificate.worker_name))
     );
 
     accounts

@@ -19,3 +19,17 @@ function splitCertificateRenewals(records) {
     }
     return { current, history };
 }
+
+function getInactiveCertificateWorkerKeys(profiles) {
+    const inactive = new Set();
+    const active = new Set();
+    for (const profile of profiles) {
+        const keys = profile.account_status === "inactive" ? inactive : active;
+        for (const value of [profile.worker_key, profile.display_name, profile.email]) {
+            const key = normalizeWorkerName(value);
+            if (key) keys.add(key);
+        }
+    }
+    for (const key of active) inactive.delete(key);
+    return inactive;
+}

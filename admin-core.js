@@ -384,7 +384,7 @@ async function loadAdminTabData(tab) {
         certificates = certificateResult.data || [];
         certificateNotifications = notificationResult.data || [];
         await prepareCertificateUrls();
-        await processCertificateExpiryNotifications();
+        if (!accountResult.error) await processCertificateExpiryNotifications();
         return;
     }
 
