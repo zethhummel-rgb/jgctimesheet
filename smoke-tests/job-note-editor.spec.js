@@ -158,3 +158,25 @@ test("a saved note keeps its job, and the delete icon deletes the open note afte
   await expect.poll(() => calls.some(call => call.table.startsWith("job_lists") && call.method === "PATCH" && call.body && call.body.deleted_at)).toBe(true);
   await expect(page.locator("#jobListsModal")).toBeHidden();
 });
+
+test("resaving a note preserves the tag for a worker outside the active directory", async ({ page }) => {
+  const calls = await setup(page, {
+    lists: [SAVED_LIST],
+    items: [{ id: "item-1", list_id: SAVED_LIST.id, item_text: "FRP corner trim", position: 0, completed: false }],
+    members: [
+      { id: "m-1", list_id: SAVED_LIST.id, profile_id: USER_ID, display_name: "Note Tester" },
+      { id: "m-2", list_id: SAVED_LIST.id, profile_id: "00000000-0000-4000-8000-000000000952", display_name: "Former Employee" }
+    ]
+  });
+  await page.goto("/job-lists.html?list=list-950", { waitUntil: "load" });
+  await expect(page.locator("#jobListsModal")).toBeVisible();
+  await page.locator("#jobListOptions > summary").click();
+  await expect(page.locator("#jobListSavedMembers")).toHaveText("Previously tagged: Former Employee");
+  await expect(page.locator("#jobListMembers")).not.toContainText("Former Employee");
+  await page.locator("#jobListMembers").getByLabel("Andre Labrosse").check();
+  await page.locator("#jobListSave").click();
+  await expect(page.locator("#jobListsModal")).toBeHidden();
+  expect(calls.some(call => call.table === "job_list_members" && call.method === "DELETE")).toBe(false);
+  const newTags = calls.filter(call => call.table === "job_list_members" && call.method === "POST");
+  expect(newTags.map(call => call.body.map(member => member.profile_id))).toEqual([[WORKERS[1].profile_id]]);
+});
