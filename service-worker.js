@@ -1,4 +1,4 @@
-const JGC_RELEASE_ID = "1113";
+const JGC_RELEASE_ID = "1114";
 const JGC_CACHE_PREFIX = "jgc-portal-v";
 const JGC_CACHE_NAME = JGC_CACHE_PREFIX + JGC_RELEASE_ID;
 const JGC_APP_SHELL = [
@@ -196,7 +196,8 @@ const JGC_APP_SHELL = [
   "./field-calculator.js?v=32",
   "./auth.js?v=10",
   "./login-session.js?v=2",
-  "./inspection-records.js?v=17",
+  "./inspection-records.js?v=18",
+  "./specialty-inspection-pdf.js?v=1",
   "./inspection-mobile.css?v=3",
   "./inspection-mobile.js?v=8",
   "./manifest.json?v=7",

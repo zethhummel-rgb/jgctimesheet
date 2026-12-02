@@ -951,7 +951,9 @@ async function emailInspectionRecord(record, options) {
                 subject,
                 body,
                 text: body,
-                pdfHtml: buildInspectionPdfHtml(record),
+                pdfHtml: window.JGCSpecialtyInspectionPdf?.supports(record)
+                    ? await window.JGCSpecialtyInspectionPdf.html(record)
+                    : buildInspectionPdfHtml(record),
                 inspectionType: record.inspection_type || "Inspection",
                 inspectionDate: record.inspection_date || "",
                 completedBy: record.worker_display_name || record.worker_name || "",
