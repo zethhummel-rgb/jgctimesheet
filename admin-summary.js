@@ -948,35 +948,6 @@ function getAdminScheduleTypeLabel(type) {
     return labels[type] || "Schedule";
 }
 
-function getAdminScheduleTypeStyle(type) {
-    const styles = {
-        work: "background:#c9f1d2;color:#0d351a;",
-        vehicle: "background:#cfd8ff;color:#151d53;",
-        training: "background:#f0ccff;color:#3a0d4e;",
-        general: "background:#e2e8ee;color:#1d2a32;",
-        vacation: "background:#ffe7a7;color:#3f2c00;"
-    };
-    return styles[type] || styles.general;
-}
-
-function applyAdminScheduleEventColors() {
-    const colors = {
-        work: { background: "#c9f1d2", color: "#0d351a" },
-        vehicle: { background: "#cfd8ff", color: "#151d53" },
-        training: { background: "#f0ccff", color: "#3a0d4e" },
-        general: { background: "#e2e8ee", color: "#1d2a32" },
-        vacation: { background: "#ffe7a7", color: "#3f2c00" }
-    };
-
-    Object.entries(colors).forEach(([type, palette]) => {
-        document.querySelectorAll("#adminScheduleCalendar .admin-event-" + type).forEach((item) => {
-            item.style.setProperty("background", palette.background, "important");
-            item.style.setProperty("background-color", palette.background, "important");
-            item.style.setProperty("color", palette.color, "important");
-        });
-    });
-}
-
 function getAdminScheduleTitle(event) {
     return JgcScheduleUI.eventTitle(event, getAdminScheduleTypeLabel(getAdminScheduleType(event)));
 }
@@ -1387,7 +1358,7 @@ function renderAdminScheduleCalendar() {
     title.textContent = firstDay.toLocaleDateString("en-CA", { month: "long", year: "numeric" });
 
     for (let i = 0; i < firstDay.getDay(); i++) {
-        html += '<div class="admin-schedule-day muted"></div>';
+        html += '<div class="admin-schedule-day muted" aria-hidden="true"></div>';
     }
 
     for (let day = 1; day <= lastDay.getDate(); day++) {
@@ -1401,7 +1372,7 @@ function renderAdminScheduleCalendar() {
             const compactJobLabel = [milestone.jobNumber, milestone.jobName].filter(Boolean).join(" - ") || "Job";
             const accessibleLabel = milestone.kindLabel + ": " + milestone.jobLabel + ". Automatic from Job Details and cannot be edited here.";
             return '<div class="admin-schedule-item admin-job-milestone admin-' + escapeHtml(milestone.type) + '" role="note" aria-label="' + escapeHtml(accessibleLabel) + '" title="' + escapeHtml(accessibleLabel) + '">' +
-                '<span class="admin-job-milestone-kind">' + escapeHtml(milestone.type === "job-start" ? "Start" : "Target") + '</span>' +
+                '<span class="admin-job-milestone-kind">' + escapeHtml(milestone.type === "job-start" ? "Start" : "Target") + ' · </span>' +
                 '<span class="admin-job-milestone-title">' + escapeHtml(compactJobLabel) + '</span></div>';
         });
         const eventItems = events.map((event) => {
@@ -1412,12 +1383,12 @@ function renderAdminScheduleCalendar() {
             const label = '<span class="schedule-sync-dot ' + syncClass + '" title="' + escapeHtml(syncLabel) + '"></span>' +
                 (timeText ? '<span class="schedule-event-time">' + escapeHtml(timeText) + '</span>' : "") +
                 '<span class="schedule-event-title">' + escapeHtml(getAdminScheduleTitle(event)) + '</span>';
-            return '<button type="button" title="' + escapeHtml([timeText, getAdminScheduleTitle(event)].filter(Boolean).join(" · ")) + '" class="admin-schedule-item admin-schedule-event-button admin-event-' + escapeHtml(type) + '" style="' + getAdminScheduleTypeStyle(type) + '" onclick="event.stopPropagation(); openAdminScheduleDetails(\'' + escapeHtml(event.id) + '\');">' + label + '</button>';
+            return '<button type="button" title="' + escapeHtml([timeText, getAdminScheduleTitle(event)].filter(Boolean).join(" · ")) + '" class="admin-schedule-item admin-schedule-event-button admin-event-' + escapeHtml(type) + '" onclick="event.stopPropagation(); openAdminScheduleDetails(\'' + escapeHtml(event.id) + '\');">' + label + '</button>';
         });
         const vacationItems = vacations.map((request) =>
-            '<div class="admin-schedule-item admin-event-vacation" style="' + getAdminScheduleTypeStyle("vacation") + '">' +
+            '<div class="admin-schedule-item admin-event-vacation" title="Vacation">' +
             '<span class="schedule-sync-dot ' + (getJgcScheduleSyncClass(request) === "synced" ? "synced" : "unsynced") + '" title="' + escapeHtml(getJgcScheduleSyncLabel(request)) + '"></span>' +
-            escapeHtml(request.worker_display_name || request.worker_name || "Vacation") + '</div>'
+            '<span class="admin-schedule-vacation-label">Vacation · </span>' + escapeHtml(request.worker_display_name || request.worker_name || "Employee") + '</div>'
         );
         // Booked work comes first so automatic job milestones never push it behind "+N".
         const allItems = eventItems.concat(vacationItems, milestoneItems);
@@ -1442,8 +1413,8 @@ function renderAdminScheduleCalendar() {
         `;
     }
 
+    html += '<div class="admin-schedule-day muted" aria-hidden="true"></div>'.repeat(6 - lastDay.getDay());
     calendar.innerHTML = html;
-    applyAdminScheduleEventColors();
     renderAdminScheduleAgenda();
 }
 
