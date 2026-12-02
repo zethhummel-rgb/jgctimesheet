@@ -293,11 +293,11 @@
         try {
         let all=[];
         for(let offset=0;;offset+=500){
-          const result=await rows(supabaseClient.from('certificates').select('id,worker_name,certificate_name,expiry_date').not('expiry_date','is',null).lte('expiry_date',addDays(today,30)).order('expiry_date',{ascending:true}).order('id').range(offset,offset+499));
+          const result=await rows(supabaseClient.from('certificates').select('id,worker_name,certificate_name,expiry_date,created_at').order('id').range(offset,offset+499));
           all.push(...result.data);if(result.data.length<500)break;
         }
         if(generation!==loadId)return;
-        const items=all.map(c=>({...c,days:daysBetween(today,c.expiry_date)})).filter(c=>Number.isFinite(c.days)&&c.days<=30);
+        const items=splitCertificateRenewals(all).current.filter(c=>c.expiry_date).map(c=>({...c,days:daysBetween(today,c.expiry_date)})).filter(c=>Number.isFinite(c.days)&&c.days<=30);
         const expiring=items.filter(c=>c.days>=0),expired=items.filter(c=>c.days<0);
         const entries=expiring.concat(expired).map(c=>({title:[c.worker_name,c.certificate_name].filter(Boolean).join(' \u00b7 '),icon:'file',detail:c.days<0?'Expired '+date(c.expiry_date):'Expires '+date(c.expiry_date)+' \u00b7 '+(c.days===0?'today':c.days+' day'+(c.days===1?'':'s')),badge:c.days<0?'Expired':'',href}));
         updateCertificateExpiry({loading:false,items,error:false});

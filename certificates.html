@@ -62,6 +62,7 @@
 
 <script src="vendor/supabase-js.min.js?v=1" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';"></script>
 <script src="common.js?v=82"></script>
+<script src="certificate-renewals.js?v=1"></script>
 <script>
 const supabaseClient = createJgcSupabaseClient();
 
@@ -241,7 +242,15 @@ function renderCertificates() {
     return;
   }
 
-  const rows = certificates.map(function(certificate) {
+  const { current, history } = splitCertificateRenewals(certificates);
+  list.innerHTML = renderCertificateTable(current);
+  if (history.length) {
+    list.insertAdjacentHTML("beforeend", `<details class="jgc-archive__item"><summary>Certificate history (${history.length})</summary>${renderCertificateTable(history, true)}</details>`);
+  }
+}
+
+function renderCertificateTable(records, historical = false) {
+  const rows = records.map(function(certificate) {
     const status = getCertificateStatus(certificate.expiry_date);
     const fileUrl = certificateUrls[certificate.id] || "#";
     const fileButton = certificateUrls[certificate.id]
@@ -252,7 +261,7 @@ function renderCertificates() {
       <tr>
         <td data-label="Certificate">${escapeHtml(certificate.certificate_name)}</td>
         <td data-label="Expiry">${certificate.expiry_date ? escapeHtml(certificate.expiry_date) : "-"}</td>
-        <td data-label="Status"><span class="jgc-badge ${status.className}">${status.text}</span></td>
+        <td data-label="Status"><span class="jgc-badge ${historical ? "jgc-badge--info" : status.className}">${historical ? "Previous copy" : status.text}</span></td>
         <td data-label="Notes">${escapeHtml(certificate.notes || "")}</td>
         <td data-label="File">
           <div class="actions jgc-table-actions">
@@ -263,7 +272,7 @@ function renderCertificates() {
     `;
   }).join("");
 
-  list.innerHTML = `
+  return `
     <div class="table-wrap jgc-table-wrap">
       <table class="jgc-table jgc-table--wide jgc-table--mobile-cards">
         <thead>

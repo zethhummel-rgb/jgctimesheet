@@ -31,7 +31,7 @@ function getCertificateDaysUntilExpiry(expiryDate) {
 }
 
 function getCertificateExpiryAlerts() {
-    return certificates
+    return splitCertificateRenewals(certificates).current
         .map((certificate) => ({
             ...certificate,
             daysUntilExpiry: getCertificateDaysUntilExpiry(certificate.expiry_date)
@@ -202,7 +202,13 @@ async function sendCertificateExpiryEmail(certificate) {
     }
 }
 
-function renderAdminCertificateTable(rows) {
+function renderCertificateEmployeeTables({ current, history }) {
+    return renderAdminCertificateTable(current) + (history.length
+        ? `<details class="jgc-archive__item"><summary>Certificate history (${history.length})</summary>${renderAdminCertificateTable(history, true)}</details>`
+        : "");
+}
+
+function renderAdminCertificateTable(rows, historical = false) {
     if (!rows.length) {
         return '<p class="jgc-archive__empty">No certificates in this section.</p>';
     }
@@ -215,7 +221,7 @@ function renderAdminCertificateTable(rows) {
                 </thead>
                 <tbody>
                     ${rows.map((certificate) => {
-                        const status = getCertificateStatus(certificate.expiry_date);
+                        const status = historical ? "Previous copy" : getCertificateStatus(certificate.expiry_date);
                         const tone = status === "Expired" ? "jgc-badge--danger"
                             : status === "Expiring Soon" ? "jgc-badge--warning"
                                 : "jgc-badge--success";
@@ -277,14 +283,18 @@ function loadCertificateEmployeeGroup(details) {
         return;
     }
 
-    const rows = certificateLazyGroupRows.get(details.dataset.certificateWorker) || [];
-    body.innerHTML = renderAdminCertificateTable(rows);
+    const rows = certificateLazyGroupRows.get(details.dataset.certificateWorker) || { current: [], history: [] };
+    body.innerHTML = renderCertificateEmployeeTables(rows);
     body.dataset.loaded = "true";
 }
 
-function renderCertificateEmployeeGroups(rows, openGroups) {
+function renderCertificateEmployeeGroups(rows, openGroups, history) {
     const groups = groupCertificatesByEmployee(rows);
-    certificateLazyGroupRows = new Map(groups.map((group) => [group.key, group.certificates]));
+    const historyByWorker = new Map(groupCertificatesByEmployee(history).map((group) => [group.key, group.certificates]));
+    certificateLazyGroupRows = new Map(groups.map((group) => [group.key, {
+        current: group.certificates,
+        history: historyByWorker.get(group.key) || []
+    }]));
 
     return `<div class="jgc-archive-list">${groups.map((group) => {
         const isOpen = openGroups.has(group.key);
@@ -296,7 +306,7 @@ function renderCertificateEmployeeGroups(rows, openGroups) {
                     <span class="jgc-archive__title">${escapeHtml(group.name)}</span>
                     <span class="jgc-archive__count">${escapeHtml(countLabel)}</span>
                 </summary>
-                <div class="jgc-archive__body" data-certificate-lazy-body data-loaded="${isOpen ? "true" : "false"}">${isOpen ? renderAdminCertificateTable(group.certificates) : ""}</div>
+                <div class="jgc-archive__body" data-certificate-lazy-body data-loaded="${isOpen ? "true" : "false"}">${isOpen ? renderCertificateEmployeeTables(certificateLazyGroupRows.get(group.key)) : ""}</div>
             </details>
         `;
     }).join("")}</div>`;
@@ -308,7 +318,8 @@ function renderCertificates() {
     const list = document.getElementById("certificatesList");
     renderCertificateExpiryAlerts();
     renderCertificateTrainingMatrix();
-    const filtered = certificates.filter((certificate) => {
+    const { current, history } = splitCertificateRenewals(certificates);
+    const filtered = current.filter((certificate) => {
         const worker = String(certificate.worker_name || "").toLowerCase();
         const status = getCertificateStatus(certificate.expiry_date);
         return (!workerFilter || worker.includes(workerFilter)) && (!statusFilter || status === statusFilter);
@@ -321,7 +332,7 @@ function renderCertificates() {
 
     const openGroups = new Set(Array.from(list.querySelectorAll("details[data-certificate-worker][open]"))
         .map((details) => details.dataset.certificateWorker));
-    list.innerHTML = renderCertificateEmployeeGroups(filtered, openGroups);
+    list.innerHTML = renderCertificateEmployeeGroups(filtered, openGroups, statusFilter ? [] : history);
 }
 
 function getMatrixStatusClass(status) {
@@ -344,18 +355,6 @@ function getMatrixStatusClass(status) {
     }
 
     return "expired";
-}
-
-function getCertificateSortTime(certificate) {
-    if (certificate.expiry_date) {
-        return new Date(certificate.expiry_date + "T00:00:00").getTime();
-    }
-
-    if (certificate.created_at) {
-        return new Date(certificate.created_at).getTime();
-    }
-
-    return 0;
 }
 
 function isTrainingMatrixHiddenAccount(account) {
@@ -431,7 +430,7 @@ function renderCertificateTrainingMatrix() {
 
     const workerNamesByKey = {};
     const hiddenWorkerKeys = getTrainingMatrixHiddenWorkerKeys();
-    const visibleCertificates = certificates.filter((certificate) =>
+    const visibleCertificates = splitCertificateRenewals(certificates).current.filter((certificate) =>
         !isHiddenTrainingMatrixWorker(certificate.worker_name, hiddenWorkerKeys)
     );
 
@@ -473,11 +472,7 @@ function renderCertificateTrainingMatrix() {
         }
 
         const key = workerKey + "::" + certificateKey;
-        const existing = certificatesByWorkerAndName[key];
-
-        if (!existing || getCertificateSortTime(certificate) >= getCertificateSortTime(existing)) {
-            certificatesByWorkerAndName[key] = certificate;
-        }
+        certificatesByWorkerAndName[key] = certificate;
     });
 
     matrix.innerHTML = `
