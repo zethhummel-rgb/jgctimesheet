@@ -1,4 +1,4 @@
-const JGC_RELEASE_ID = "1112";
+const JGC_RELEASE_ID = "1113";
 const JGC_CACHE_PREFIX = "jgc-portal-v";
 const JGC_CACHE_NAME = JGC_CACHE_PREFIX + JGC_RELEASE_ID;
 const JGC_APP_SHELL = [
@@ -102,8 +102,8 @@ const JGC_APP_SHELL = [
   "./policies-admin.html",
   "./styles.css?v=3",
   "./admin.css?v=19",
-  "./admin-dashboard.css?v=10",
-  "./admin-dashboard.js?v=12",
+  "./admin-dashboard.css?v=11",
+  "./admin-dashboard.js?v=13",
   "./admin-dashboard-grid.js?v=1",
   "./admin-tm-work-orders.js?v=2",
   "./admin-shell-design-system.css?v=6",
@@ -175,7 +175,7 @@ const JGC_APP_SHELL = [
   "./admin-work-orders.js?v=6",
   "./admin-equipment.js?v=2",
   "./admin-timesheets.js?v=11",
-  "./admin-summary.js?v=13",
+  "./admin-summary.js?v=14",
   "./admin-core.js?v=9",
   "./diagnostics-admin.css?v=2",
   "./diagnostics-admin.js?v=2",

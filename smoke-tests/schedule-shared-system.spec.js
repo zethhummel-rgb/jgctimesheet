@@ -974,3 +974,43 @@ test("the phone calendar switches views and opens the selected event in a dialog
   await page.getByRole("button", { name: "Upcoming", exact: true }).click();
   await expect(page.locator("#scheduleAgenda")).toBeVisible();
 });
+
+for (const width of [1440, 390]) {
+  test("Summary calendar toolbar and footer fit at " + width + "px", async ({ page }) => {
+    await page.setViewportSize({ width, height: 950 });
+    await installState(page, "admin");
+    await page.addInitScript((userId) => {
+      localStorage.setItem("jgcPortalTheme", "light");
+      localStorage.setItem("jgcPortalTheme:" + userId, "light");
+    }, createSession("admin").user.id);
+    await page.goto("/admin.html?tab=summary");
+    const card = page.locator('[data-widget="calendar"]');
+    const heading = card.locator(".dashboard-widget-header");
+    const footer = card.locator(".dashboard-widget-footer");
+    await expect(heading.getByRole("heading", { name: "Schedule Calendar" })).toBeVisible();
+    await expect(footer.getByRole("link", { name: "Open full calendar" })).toHaveAttribute("href", "schedule.html");
+    if (width === 1440) {
+      await expect(heading.getByRole("button", { name: "Today", exact: true })).toBeVisible();
+      await expect(heading.locator("#adminScheduleTitle")).toHaveText(/\d{4}/);
+      await expect(card.locator(".admin-schedule-legend span")).toHaveCount(7);
+      await expect(card.locator(".admin-schedule-head")).toHaveCount(7);
+      expect(await card.locator("#adminScheduleCalendar").evaluate(grid => (grid.children.length - 7) % 7)).toBe(0);
+    } else {
+      await expect(card.locator("#adminScheduleAgenda")).toBeVisible();
+    }
+    const tools = footer.locator("details");
+    await expect(tools.getByRole("button", { name: "Sync All" })).toBeHidden();
+    await tools.locator("summary").click();
+    await expect(tools.getByRole("button", { name: "Sync All" })).toBeVisible();
+    await expect(tools.getByRole("button", { name: "Pull Google Updates" })).toBeVisible();
+    const menu = await tools.locator("div").boundingBox();
+    const cardBounds = await card.boundingBox();
+    expect(menu.x).toBeGreaterThanOrEqual(cardBounds.x);
+    expect(menu.x + menu.width).toBeLessThanOrEqual(cardBounds.x + cardBounds.width + 1);
+    expect(menu.y).toBeGreaterThanOrEqual(cardBounds.y);
+    await tools.locator("summary").click();
+    if (process.env.JGC_SCHEDULE_SCREENSHOT_DIR) {
+      await card.screenshot({ path: path.join(process.env.JGC_SCHEDULE_SCREENSHOT_DIR, "summary-calendar-" + width + ".png") });
+    }
+  });
+}

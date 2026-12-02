@@ -145,10 +145,21 @@
         adjust(id,horizontal?{width:Math.max(2,Math.min(12,item.width+(e.key==='ArrowLeft'?-2:2)))}:{height:Math.max(minimumHeight(id),Math.min(960,item.height+(e.key==='ArrowUp'?-40:40)))});
       };
     }
-    const calendar=cards.get('calendar').querySelector('.dashboard-widget-body');calendar.replaceChildren(document.querySelector('.admin-schedule-summary'));const tools=document.createElement('details');tools.className='dashboard-calendar-tools';tools.innerHTML='<summary>Calendar tools</summary><div></div>';
-    tools.querySelector('div').append($('adminScheduleSyncAllButton'),$('adminSchedulePullGoogleButton'));
-    calendar.querySelector('.admin-schedule-controls').append(tools);
-    const calendarFooter=cards.get('calendar').querySelector('footer');calendarFooter.hidden=false;calendarFooter.innerHTML='<a href="schedule.html">Open full calendar →</a>';
+    const calendarCard = cards.get('calendar');
+    const calendar = document.querySelector('.admin-schedule-summary');
+    const calendarBody = calendarCard.querySelector('.dashboard-widget-body');
+    const calendarFooter = calendarCard.querySelector('footer');
+    const controls = calendar.querySelector('.admin-schedule-controls');
+    const tools = document.createElement('details');
+    tools.className = 'dashboard-calendar-tools';
+    tools.innerHTML = '<summary>Calendar tools</summary><div></div>';
+    tools.querySelector('div').append($('adminScheduleSyncAllButton'), $('adminSchedulePullGoogleButton'));
+    calendarCard.querySelector('.dashboard-widget-options').before(controls);
+    calendar.querySelector('.admin-schedule-header').remove();
+    calendarBody.replaceChildren(calendar);
+    calendarFooter.innerHTML = '<a href="schedule.html">Open full calendar →</a>';
+    calendarFooter.prepend(tools);
+    calendarFooter.hidden = false;
     const empty=document.createElement('p');empty.id='dashboardEmpty';empty.className='dashboard-empty';empty.textContent='Your widgets are hidden. Open the gear settings, then Widget Menu, to restore them.';grid.append(empty);
     $('dashboardWidgetChoices').innerHTML=definitions.map(([id,title])=>`<label><input type="checkbox" value="${id}" checked>${title}${id==='jobs-stat'?' total':''}</label>`).join('');
     $('dashboardWidgetChoices').onchange=e=>{const item=layout.widgets.find(w=>w.id===e.target.value);if(item){item.visible=e.target.checked;changed();}};
@@ -166,7 +177,7 @@
     const preview=document.createElement('div');preview.className='dashboard-drop-preview';preview.hidden=true;preview.setAttribute('aria-hidden','true');grid.append(preview);
     surface.addEventListener('pointerdown',e=>{
       const handle=e.target.closest('.dashboard-resize,.dashboard-widget-header');
-      if(!ready||!edit||!handle||e.button!==0||e.target.closest('.dashboard-widget-options,a')||innerWidth<=650)return;
+      if(!ready||!edit||!handle||e.button!==0||e.target.closest('.dashboard-widget-options,.admin-schedule-controls,a')||innerWidth<=650)return;
       const id=handle.closest('[data-widget]')?.dataset.widget||handle.closest('[data-widget-controls]')?.dataset.widgetControls;
       const item=layout.widgets.find(w=>w.id===id);selected=id;
       // Keep the captured element attached during a gesture; apply() reparents cards only after release.
