@@ -120,6 +120,10 @@
             <p class="small">Hours come from each employee’s timesheet for this job and work date.</p>
             <div id="employeePicker" class="employee-picker small">Loading employees...</div>
           </details>
+          <div id="savedEmployeeLabour" hidden>
+            <strong class="small">Workers already recorded on this WO</strong>
+            <div id="savedEmployeePicker" class="employee-picker small"></div>
+          </div>
           <details><summary>Manual hours</summary>
             <div class="manual-labour-panel">
               <label class="manual-labour-toggle"><input id="manualLabourEnabled" type="checkbox" onchange="toggleManualLabourEntry()"><span>Include manual labour</span></label>
@@ -1034,12 +1038,12 @@ function renderEmployeePicker(selectedKeys) {
   const picker = document.getElementById("employeePicker");
   const selected = new Set(selectedKeys || []);
 
-  if (!employees.length) {
-    picker.textContent = "No approved employees found.";
-    return;
-  }
-
-  picker.innerHTML = employees.map((employee) => {
+  const activeKeys = new Set(profileEmployees.map((employee) => normalizeWorkerName(employee.worker_key)));
+  const active = employees.filter((employee) => activeKeys.has(employee.worker_key));
+  const saved = employees.filter((employee) => !activeKeys.has(employee.worker_key) && selected.has(employee.worker_key));
+  const savedLabour = document.getElementById("savedEmployeeLabour");
+  const savedPicker = document.getElementById("savedEmployeePicker");
+  const renderEmployee = (employee) => {
     const key = employee.worker_key || normalizeWorkerName(employee.display_name || employee.email || employee.id);
     return `
       <label class="employee-check">
@@ -1047,11 +1051,15 @@ function renderEmployeePicker(selectedKeys) {
         <span>${escapeHtml(employee.display_name || employee.email || "")}</span>
       </label>
     `;
-  }).join("");
+  };
+
+  picker.innerHTML = active.length ? active.map(renderEmployee).join("") : "No approved employees found.";
+  savedLabour.hidden = saved.length === 0;
+  savedPicker.innerHTML = saved.map(renderEmployee).join("");
 }
 
 function collectSelectedEmployees() {
-  return Array.from(document.querySelectorAll("#employeePicker input[type='checkbox']:checked")).map((input) => ({
+  return Array.from(document.querySelectorAll("#employeePicker input[type='checkbox']:checked, #savedEmployeePicker input[type='checkbox']:checked")).map((input) => ({
     employee_id: input.dataset.employeeId || null,
     profile_id: input.dataset.profileId || null,
     worker_key: input.dataset.workerKey || "",

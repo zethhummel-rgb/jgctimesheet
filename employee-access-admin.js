@@ -210,16 +210,18 @@
       return;
     }
 
-    const result = await state.client
-      .from("work_order_labour_workers")
-      .upsert({
-        display_name: displayName,
-        worker_key: normalizeWorkerName(displayName),
-        approved: true,
-        updated_at: new Date().toISOString()
-      }, {
-        onConflict: "worker_key"
-      });
+    const workerKey = normalizeWorkerName(displayName);
+    const existing = state.workers.find((worker) => worker.worker_key === workerKey);
+    if (existing?.profile_id) {
+      showNotice("This employee already has a portal account. Use Accounts to manage their status.", "error");
+      return;
+    }
+
+    const directory = state.client.from("work_order_labour_workers");
+    const worker = { display_name: displayName, worker_key: workerKey, approved: true, updated_at: new Date().toISOString() };
+    const result = existing
+      ? await directory.update(worker).eq("id", existing.id).is("profile_id", null).select("id").single()
+      : await directory.insert(worker);
 
     if (result.error) {
       showNotice("Employee could not be added: " + result.error.message, "error");
