@@ -1,4 +1,4 @@
-import type { AppState } from "./estimator-data";
+import type { AppState, Quote } from "./estimator-data";
 
 const missing = Symbol("missing");
 type MergeValue = unknown | typeof missing;
@@ -11,6 +11,38 @@ export interface EstimatorStateMergeResult {
 function same(left: MergeValue, right: MergeValue) {
   if (left === missing || right === missing) return left === right;
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+// Compare JSON values without treating a different object key order as an edit.
+// Most fields still share their references with the saved state during editing.
+function equalContent(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length
+      && left.every((value, index) => equalContent(value, right[index]));
+  }
+  if (!isPlainRecord(left) || !isPlainRecord(right)) return false;
+  const keys = Object.keys(left).filter(key => left[key] !== undefined);
+  return keys.length === Object.keys(right).filter(key => right[key] !== undefined).length
+    && keys.every(key => Object.prototype.hasOwnProperty.call(right, key) && equalContent(left[key], right[key]));
+}
+
+export function sameQuoteContent(left: Quote, right: Quote) {
+  if (left === right) return true;
+  const { updatedAt: _leftEditedAt, ...leftContent } = left;
+  const { updatedAt: _rightEditedAt, ...rightContent } = right;
+  return equalContent(leftContent, rightContent);
+}
+
+export function sameWorkspaceContent(left: AppState, right: AppState) {
+  if (left === right) return true;
+  // Vendor records save through their own Portal API. A quote's edit timestamp
+  // follows content changes; version history and other dates still participate.
+  const { vendors: _leftVendors, quotes: leftQuotes, ...leftContent } = left;
+  const { vendors: _rightVendors, quotes: rightQuotes, ...rightContent } = right;
+  return leftQuotes.length === rightQuotes.length
+    && leftQuotes.every((quote, index) => sameQuoteContent(quote, rightQuotes[index]))
+    && equalContent(leftContent, rightContent);
 }
 
 function isPlainRecord(value: MergeValue): value is Record<string, unknown> {
@@ -65,6 +97,9 @@ function mergeValue(path: string, base: MergeValue, local: MergeValue, remote: M
 
   if (path === "settings.nextQuoteNumber" && typeof local === "number" && typeof remote === "number") {
     return Math.max(local, remote);
+  }
+  if (/^quotes\[[^\]]+\]\.updatedAt$/.test(path) && typeof local === "string" && typeof remote === "string") {
+    return local > remote ? local : remote;
   }
 
   // A revision, its decision and its audit entries form one unit. Never combine

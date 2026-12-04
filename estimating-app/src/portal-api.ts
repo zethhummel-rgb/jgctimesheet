@@ -8,7 +8,7 @@ import { createDefaultState, normalizeAppState, type AppState, type Job, type Ve
 import type { SupplierCatalogItemRecord, SupplierCatalogSearchResponse, SupplierImportApplyMetadata } from "../lib/supplier-catalog-types";
 import { normalizeMaterialName } from "../lib/material-price-workbook";
 import { normalizeSupplierSku } from "../lib/supplier-price-parser";
-import { mergeConcurrentEstimatorState } from "../lib/estimator-state-sync";
+import { mergeConcurrentEstimatorState, sameWorkspaceContent } from "../lib/estimator-state-sync";
 import { jobImportNumberKey, validateJobImportRecords, type JobImportRecord } from "../lib/job-workbook-import";
 import { jobAccountingResponse } from "./job-accounting-api";
 import { rfiPhotosResponse } from "./rfi-photos-api";
@@ -92,6 +92,8 @@ const bridgeWindow = window as PortalBridgeWindow;
 const STATE_ID = "main";
 let stateRevision = 0;
 let stateBase: AppState | null = null;
+let stateUpdatedAt = "";
+let stateWriteUnconfirmed = false;
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -959,14 +961,18 @@ async function getState(client: any) {
     const inserted = await client.from("estimator_workspaces").insert({ id: STATE_ID, payload: initial }).select("updated_at,revision").single();
     if (inserted.error) throw new Error(inserted.error.message || "Estimator workspace could not be initialized.");
     stateRevision = Number(inserted.data.revision) || 1;
+    stateUpdatedAt = inserted.data.updated_at;
     const state = syncPortalData(initial, references.vendors, references.portalJobs);
     stateBase = stripPortalSnapshots(state);
+    stateWriteUnconfirmed = false;
     return { state, updatedAt: inserted.data.updated_at, revision: stateRevision };
   }
   const state = normalizeAppState(data.payload as AppState);
   stateRevision = Number(data.revision) || 1;
+  stateUpdatedAt = data.updated_at;
   const syncedState = syncPortalData(state, references.vendors, references.portalJobs);
   stateBase = stripPortalSnapshots(syncedState);
+  stateWriteUnconfirmed = false;
   return { state: syncedState, updatedAt: data.updated_at, revision: stateRevision };
 }
 
@@ -981,27 +987,37 @@ function stripPortalSnapshots(state: AppState) {
 async function putState(client: any, request: Request) {
   const body = await request.json() as { state?: AppState };
   if (!body.state || !Array.isArray(body.state.quotes) || !Array.isArray(body.state.priceBook)) return json({ error: "A complete estimator workspace is required." }, 400);
+  if (!stateBase) return json({ error: "The shared workspace has not loaded. Copy any unsaved edits before reloading Estimate Desk." }, 409);
   const proposed = stripPortalSnapshots(body.state);
-  const localState = stateBase ? resolveNewPurchaseOrderNumbers(stateBase, resolveNewDraftQuoteNumbers(stateBase, proposed)) : proposed;
+  const unchanged = sameWorkspaceContent(stateBase, proposed);
+  if (unchanged && !stateWriteUnconfirmed) {
+    return json({ saved: true, updatedAt: stateUpdatedAt, revision: stateRevision });
+  }
+  const localState = resolveNewPurchaseOrderNumbers(stateBase, resolveNewDraftQuoteNumbers(stateBase, proposed));
   const rfiError = rfiPersistenceError(stateBase, localState);
   if (rfiError) return json({ error: rfiError }, 409);
   const scheduleError = schedulePersistenceError(stateBase, localState);
   if (scheduleError) return json({ error: scheduleError }, 409);
   const warrantyError = warrantyPersistenceError(stateBase, localState);
   if (warrantyError) return json({ error: warrantyError }, 409);
-  const result = await client
-    .from("estimator_workspaces")
-    .update({ payload: localState, updated_at: new Date().toISOString() })
-    .eq("id", STATE_ID)
-    .eq("revision", stateRevision)
-    .select("updated_at,revision")
-    .maybeSingle();
-  if (result.error) throw new Error(result.error.message || "Estimator workspace could not be saved.");
-  if (result.data) {
-    stateRevision = Number(result.data.revision) || stateRevision + 1;
-    stateBase = localState;
-    if (localState !== proposed) return json({ ...await getState(client), saved: true, merged: true });
-    return json({ saved: true, updatedAt: result.data.updated_at, revision: stateRevision });
+  if (!unchanged) {
+    stateWriteUnconfirmed = true;
+    const result = await client
+      .from("estimator_workspaces")
+      .update({ payload: localState, updated_at: new Date().toISOString() })
+      .eq("id", STATE_ID)
+      .eq("revision", stateRevision)
+      .select("updated_at,revision")
+      .maybeSingle();
+    if (result.error) throw new Error(result.error.message || "Estimator workspace could not be saved.");
+    if (result.data) {
+      stateRevision = Number(result.data.revision) || stateRevision + 1;
+      stateUpdatedAt = result.data.updated_at;
+      stateBase = localState;
+      stateWriteUnconfirmed = false;
+      if (localState !== proposed) return json({ ...await getState(client), saved: true, merged: true });
+      return json({ saved: true, updatedAt: result.data.updated_at, revision: stateRevision });
+    }
   }
 
   const latest = await client
@@ -1013,12 +1029,13 @@ async function putState(client: any, request: Request) {
   if (!latest.data) return json({ error: "The shared estimator workspace is unavailable. Refresh and try again." }, 409);
 
   const remoteState = normalizeAppState(latest.data.payload as AppState);
-  const baseState = stateBase ?? remoteState;
   const remoteRevision = Number(latest.data.revision) || stateRevision;
-  const merged = mergeConcurrentEstimatorState(baseState, localState, remoteState);
+  const merged = mergeConcurrentEstimatorState(stateBase, localState, remoteState);
   if (!merged.state) {
     stateRevision = remoteRevision;
     stateBase = remoteState;
+    stateUpdatedAt = latest.data.updated_at;
+    stateWriteUnconfirmed = false;
     return json({
       error: merged.conflicts.some(path => path.includes(".siteSpecific")) ? "This site-specific plan changed in another browser. Copy your unsaved information, then refresh to use the saved plan." : merged.conflicts.some(path => path.includes(".warranty")) ? "This warranty changed in another browser. Copy any unsaved information, then refresh to preserve the saved history." : merged.conflicts.some(path => path.includes(".schedule")) ? "This schedule changed in another browser. Keep a copy of your draft, then reload the latest schedule before saving." : merged.conflicts.some(path => path.includes(".rfis")) ? "This RFI changed in another browser. Copy your unsaved text, then refresh to preserve the saved history." : "The same estimate field changed in another browser. Tap the save warning to keep this browser's current value, or refresh to use the shared value.",
       conflicts: merged.conflicts,
@@ -1026,12 +1043,14 @@ async function putState(client: any, request: Request) {
   }
 
   const mergedState = resolveNewPurchaseOrderNumbers(remoteState, resolveNewDraftQuoteNumbers(remoteState, merged.state));
+  if (sameWorkspaceContent(remoteState, mergedState)) return json({ ...await getState(client), saved: true, merged: true });
   const mergedRfiError = rfiPersistenceError(remoteState, mergedState);
   if (mergedRfiError) return json({ error: mergedRfiError }, 409);
   const mergedScheduleError = schedulePersistenceError(remoteState, mergedState);
   if (mergedScheduleError) return json({ error: mergedScheduleError }, 409);
   const mergedWarrantyError = warrantyPersistenceError(remoteState, mergedState);
   if (mergedWarrantyError) return json({ error: mergedWarrantyError }, 409);
+  stateWriteUnconfirmed = true;
   const retry = await client
     .from("estimator_workspaces")
     .update({ payload: mergedState, updated_at: new Date().toISOString() })
@@ -1044,6 +1063,8 @@ async function putState(client: any, request: Request) {
 
   stateRevision = Number(retry.data.revision) || remoteRevision + 1;
   stateBase = mergedState;
+  stateUpdatedAt = retry.data.updated_at;
+  stateWriteUnconfirmed = false;
   const refreshed = await getState(client);
   return json({ ...refreshed, saved: true, merged: true });
 }

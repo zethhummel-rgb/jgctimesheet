@@ -1,4 +1,4 @@
-const JGC_RELEASE_ID = "1116";
+const JGC_RELEASE_ID = "1117";
 const JGC_CACHE_PREFIX = "jgc-portal-v";
 const JGC_CACHE_NAME = JGC_CACHE_PREFIX + JGC_RELEASE_ID;
 const JGC_APP_SHELL = [
@@ -216,24 +216,24 @@ const JGC_APP_SHELL = [
   "./icon-180.png?v=4",
   "./icon-192.png?v=4",
   "./icon-512.png?v=4",
-  "./estimating/assets/browser-Cs7mvA3y.js",
+  "./estimating/assets/browser-DVsTz9W9.js",
   "./estimating/assets/document-worker-7DHaJ7ig.js",
-  "./estimating/assets/drawing-pdf-CBAUZI7d.js",
-  "./estimating/assets/es-CW_FJFbo.js",
+  "./estimating/assets/drawing-pdf-lh8XMlDv.js",
+  "./estimating/assets/es-BeZCN_zq.js",
+  "./estimating/assets/index-CcYdsCPi.js",
   "./estimating/assets/index-De03T8U_.css",
-  "./estimating/assets/index-NutAepPU.js",
-  "./estimating/assets/job-accounting-workbook-CkWmtE1T.js",
-  "./estimating/assets/job-schedule-pdf-Dc4wF99x.js",
-  "./estimating/assets/job-warranty-pdf-NIFqkWQ7.js",
+  "./estimating/assets/job-accounting-workbook-DXQwGXWh.js",
+  "./estimating/assets/job-schedule-pdf-CdYfc_jI.js",
+  "./estimating/assets/job-warranty-pdf-BnjgmbzI.js",
+  "./estimating/assets/pdf-B1JLvXiM.js",
   "./estimating/assets/pdf-Bs__3tTL.js",
-  "./estimating/assets/pdf-f-MtgD5g.js",
-  "./estimating/assets/proposal-pdf-BXHEcOmC.js",
-  "./estimating/assets/purchase-order-pdf-CQvEWUzA.js",
-  "./estimating/assets/quote-backup-pdf-DTNFx02-.js",
-  "./estimating/assets/rfi-pdf-DU_MN5Ir.js",
-  "./estimating/assets/shop-drawing-transmittal-pdf-CMcpbdGu.js",
-  "./estimating/assets/shop-drawing-workbook-Byw_45h9.js",
-  "./estimating/assets/src-pmbTjMXK.js"
+  "./estimating/assets/proposal-pdf-oQfj0FR1.js",
+  "./estimating/assets/purchase-order-pdf-CICZBytp.js",
+  "./estimating/assets/quote-backup-pdf-CKO7tSXU.js",
+  "./estimating/assets/rfi-pdf-DiHQiAkx.js",
+  "./estimating/assets/shop-drawing-transmittal-pdf-D6rDzSnf.js",
+  "./estimating/assets/shop-drawing-workbook-DefA0Lht.js",
+  "./estimating/assets/src-B6BCWvP4.js"
 ];
 
 function isJgcCacheableResponse(response) {

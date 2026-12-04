@@ -40,9 +40,33 @@ function loadApi(rollbackImport = false) {
   const api = transpileModule("estimating-app/src/portal-api.ts", {
     "../lib/job-workbook-import": workbook,
     "../lib/estimator-data": { normalizeAppState: (state) => state },
+    "../lib/estimator-state-sync": transpileModule("estimating-app/lib/estimator-state-sync.ts"),
   }, { window: browser, rollbackImport });
   return { api, browser };
 }
+
+test("Estimate Desk bridge skips a no-op database write and requires the workspace to load first", async () => {
+  const { api, browser } = loadApi();
+  const savedAt = "2026-12-04T13:00:00Z";
+  const state = {
+    version: 14, settings: {}, clients: [], vendors: [], priceBook: [], jobs: [], activity: [],
+    quotes: [{ id: "test-quote", project: "Test project", updatedAt: savedAt }]
+  };
+  const client = mockClient({ estimator_workspaces: [{ id: "main", revision: 14, payload: state, updated_at: savedAt }] });
+  api.installEstimatorApiBridge(client);
+  const url = "http://127.0.0.1/api/state";
+  const save = (value) => browser.fetch(url, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state: value })
+  });
+  expect((await save(state)).status).toBe(409);
+  expect((await browser.fetch(url)).status).toBe(200);
+  const timestampOnly = clone(state);
+  timestampOnly.quotes[0].updatedAt = "2026-12-04T13:05:00Z";
+  const result = await save(timestampOnly);
+  expect(result.status).toBe(200);
+  expect(await result.json()).toEqual({ saved: true, revision: 14, updatedAt: savedAt });
+  expect(client.writes).toBe(0);
+});
 
 function mockClient(tables, options = {}) {
   tables.profiles ??= [{ id: "approved-admin", role: "admin", account_status: "approved" }];

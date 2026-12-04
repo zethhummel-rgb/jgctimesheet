@@ -43,6 +43,33 @@ test("estimator state merge preserves independent browser edits", () => {
   expect(result.state.quotes.find((quote) => quote.id === "quote-b").project).toBe("Remote B");
 });
 
+test("workspace equality ignores only separate vendors and quote edit timestamps", () => {
+  const { sameWorkspaceContent } = loadEstimatorHelper("estimator-state-sync");
+  const base = state();
+  const proposed = structuredClone(base);
+  proposed.quotes[0] = { ...proposed.quotes[0], updatedAt: "2026-12-04", optional: undefined };
+  proposed.vendors = [{ id: "vendor-a" }];
+  proposed.settings = { ...proposed.settings };
+  expect(sameWorkspaceContent(base, proposed)).toBe(true);
+  proposed.quotes[0].project = "Changed project";
+  expect(sameWorkspaceContent(base, proposed)).toBe(false);
+  proposed.quotes[0].project = base.quotes[0].project;
+  proposed.quotes[0].sentAt = "2026-12-04";
+  expect(sameWorkspaceContent(base, proposed)).toBe(false);
+});
+
+test("concurrent edits to separate fields of a quote keep the most recent edit timestamp", () => {
+  const { mergeConcurrentEstimatorState } = loadEstimatorHelper("estimator-state-sync");
+  const base = state(), local = state("New project"), remote = state();
+  base.quotes[0].updatedAt = "2026-12-01";
+  local.quotes[0].updatedAt = "2026-12-02";
+  remote.quotes[0].updatedAt = "2026-12-03";
+  remote.quotes[0].reference = "New reference";
+  const result = mergeConcurrentEstimatorState(base, local, remote);
+  expect(result.conflicts).toEqual([]);
+  expect(result.state.quotes[0]).toMatchObject({ project: "New project", reference: "New reference", updatedAt: "2026-12-03" });
+});
+
 test("estimator state merge stops conflicting edits to the same field", () => {
   const { mergeConcurrentEstimatorState: merge } = loadEstimatorHelper("estimator-state-sync");
   const result = merge(state(), state("Local A", "Base B"), state("Remote A", "Base B"));
