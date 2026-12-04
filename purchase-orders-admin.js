@@ -433,19 +433,16 @@
         await window.JgcPurchaseOrderPdf.view(Object.assign({}, order, { items: getOrderItems(order.id) }));
         return;
       }
-      if (action === "retry") {
-        result = await state.client.rpc("digital_po_admin_retry_email", { p_po_id: order.id });
-        state.client.functions.invoke("send-digital-po-email", { body: { source: "admin_retry", po_id: order.id } }).catch(() => {});
-      } else if (action === "submit-early") {
-        if (!confirm("Submit " + formatPoNumber(order.po_number) + " early? It will be emailed to the office now.")) {
+      if (action === "retry" || action === "submit-early") {
+        if (action === "submit-early" && !confirm("Email " + formatPoNumber(order.po_number) + " to the office now?")) {
           return;
         }
-        result = await state.client.rpc("digital_po_admin_submit_early", { p_po_id: order.id });
-        if (!result.error) {
-          const emailResult = await state.client.functions.invoke("send-digital-po-email", { body: { source: "admin_submit_early", po_id: order.id } });
-          if (emailResult.error) {
-            throw emailResult.error;
-          }
+        const emailAction = action === "submit-early" ? "admin_submit_early" : "admin_retry";
+        result = await state.client.functions.invoke("send-digital-po-email", {
+          body: { action: emailAction, po_id: order.id }
+        });
+        if (!result.error && !result.data?.success) {
+          throw new Error(result.data?.failures?.[0]?.error || "The purchase order email could not be sent.");
         }
       } else if (action === "delete-test") {
         const poNumber = formatPoNumber(order.po_number);
@@ -491,7 +488,7 @@
       await loadData();
       showNotice(
         action === "submit-early"
-          ? "Purchase order submitted early and queued for immediate email delivery."
+          ? "Purchase order emailed to the office."
           : (action === "delete-test" ? "Purchase order permanently deleted." : "Purchase order updated.")
       );
     } catch (error) {

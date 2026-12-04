@@ -406,9 +406,42 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const requestBody = await req.json().catch(() => ({}));
-  const action=String(requestBody?.action||'');
-  if(!['','worker','admin_delete_test_po','cancellation_notification'].includes(action))return jsonResponse({success:false,error:'Unknown action.'},400);
-  if(['','worker'].includes(action)&&!await isJgcWorkerRequest(req,db))return jsonResponse({success:false,error:'Worker authorization required.'},403);
+  const action = safeText(requestBody?.action);
+  const legacySource = !action ? safeText(requestBody?.source) : "";
+  // Older admin pages have already queued their selected PO through the admin RPC.
+  const manualAction = ["admin_submit_early", "admin_retry"].find((value) =>
+    value === action || value === legacySource
+  );
+  let targetPoId: string | null = null;
+
+  if (manualAction) {
+    const caller = await approvedJgcCaller(req, db);
+    if (caller?.role !== "admin") {
+      return jsonResponse({ success: false, error: "Admin access is required to send a PO now." }, 403);
+    }
+    targetPoId = safeText(requestBody?.po_id);
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(targetPoId)) {
+      return jsonResponse({ success: false, error: "Select a valid purchase order." }, 400);
+    }
+
+    if (action) {
+      const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+      if (!anonKey) return jsonResponse({ success: false, error: "Admin email delivery is unavailable." }, 500);
+      const adminClient = createClient(supabaseUrl, anonKey, {
+        global: { headers: { Authorization: req.headers.get("authorization") || "" } },
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const prepareRpc = manualAction === "admin_submit_early" ? "digital_po_admin_submit_early" : "digital_po_admin_retry_email";
+      const prepared = await adminClient.rpc(prepareRpc, { p_po_id: targetPoId });
+      if (prepared.error) return jsonResponse({ success: false, error: prepared.error.message }, 409);
+    }
+  } else if (action === "" || action === "worker") {
+    if (!await isJgcWorkerRequest(req, db)) {
+      return jsonResponse({ success: false, error: "Worker authorization required." }, 403);
+    }
+  } else if (action !== "admin_delete_test_po" && action !== "cancellation_notification") {
+    return jsonResponse({ success: false, error: "Unknown action." }, 400);
+  }
   if(action==='cancellation_notification'&&!await approvedJgcCaller(req,db))return jsonResponse({success:false,error:'Approved account authorization required.'},403);
   if (requestBody?.action === "admin_delete_test_po") {
     try {
@@ -433,9 +466,15 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ success: false, error: message }, 400);
     }
   }
-  const claimResult = await db.rpc("digital_po_claim_email_jobs", { p_limit: MAX_PER_RUN });
+  const claimResult = targetPoId
+    ? await db.rpc("digital_po_claim_email_jobs", { p_limit: 1, p_po_id: targetPoId })
+    : await db.rpc("digital_po_claim_email_jobs", { p_limit: MAX_PER_RUN });
   if (claimResult.error) {
     return jsonResponse({ success: false, error: claimResult.error.message }, 500);
+  }
+
+  if (targetPoId && !claimResult.data?.length) {
+    return jsonResponse({ success: false, error: "This purchase order is already being processed or has no email ready to send." }, 409);
   }
 
   const results: JsonRecord[] = [];
