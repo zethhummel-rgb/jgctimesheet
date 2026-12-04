@@ -1,4 +1,4 @@
-const JGC_RELEASE_ID = "1118";
+const JGC_RELEASE_ID = "1119";
 const JGC_CACHE_PREFIX = "jgc-portal-v";
 const JGC_CACHE_NAME = JGC_CACHE_PREFIX + JGC_RELEASE_ID;
 const JGC_APP_SHELL = [
@@ -184,7 +184,7 @@ const JGC_APP_SHELL = [
   "./purchase-orders.js?v=30",
   "./purchase-orders-paper.js?v=3",
   "./purchase-orders-paper.css?v=1",
-  "./purchase-orders-admin.js?v=15",
+  "./purchase-orders-admin.js?v=16",
   "./work-order-digital-pos.js?v=4",
   "./safety-signature-pad.css?v=4",
   "./safety-signature-pad.js?v=4",
