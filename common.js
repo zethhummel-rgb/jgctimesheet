@@ -9,6 +9,11 @@ const JGC_PUSH_SENT_SESSION_IDS = new Set();
 const JGC_PUSH_IN_FLIGHT_IDS = new Set();
 const JGC_SCRIPT_LOAD_PROMISES = new Map();
 let jgcLoadedNotificationRecords = [];
+const JGC_NOTIFICATION_SETTINGS_CACHE_KEY = "jgcNotificationSettings:v1";
+const JGC_NOTIFICATION_SETTINGS_REVISION_KEY = "jgcNotificationSettingsRevision";
+let jgcNotificationSettingsCache = null;
+let jgcNotificationSettingsRequest = null;
+let jgcNotificationSettingsRevision = "";
 // Release 1001 retired the old Subcontractor Access sign-in, a device-only session with this role.
 // Subcontractors and visitors use each site's Job Board QR code instead.
 const JGC_RETIRED_SUBCONTRACTOR_ROLE = "subcontractor";
@@ -1525,6 +1530,7 @@ function clearJgcSession() {
   localStorage.removeItem("jgcSubcontractorSessionId");
   localStorage.removeItem("jgcStayLoggedIn");
   sessionStorage.removeItem("jgcActiveSession");
+  clearJgcNotificationSettingsCache();
 }
 
 // A device still holding a retired Subcontractor Access session is signed out, so pages treat it like any
@@ -3414,8 +3420,10 @@ function activateTimesheetTableContrastFeature() {
 
 let jgcNotificationRecords = [];
 let jgcNotificationLoadInFlight = false;
+let jgcNotificationRefreshPending = false;
 
 const JGC_LOCAL_CLEARED_NOTIFICATIONS_KEY = "jgcLocalClearedNotifications";
+const JGC_NOTIFICATION_REFRESH_INTERVAL = 120000;
 
 function getJgcNotificationPages() {
   const page = getCurrentJgcPageName();
@@ -3873,6 +3881,107 @@ function getJgcNotificationSettingEnabled(setting, role) {
   return setting.employee_enabled !== false;
 }
 
+function clearJgcNotificationSettingsCache() {
+  jgcNotificationSettingsCache = null;
+  jgcNotificationSettingsRequest = null;
+  try {
+    localStorage.removeItem(JGC_NOTIFICATION_SETTINGS_CACHE_KEY);
+    sessionStorage.removeItem(JGC_NOTIFICATION_SETTINGS_CACHE_KEY);
+  } catch (error) {
+    // An unavailable browser cache never prevents sign-out.
+  }
+}
+
+function invalidateJgcNotificationSettings() {
+  clearJgcNotificationSettingsCache();
+  jgcNotificationSettingsRevision = Date.now() + ":" + Math.random();
+  try {
+    localStorage.setItem(JGC_NOTIFICATION_SETTINGS_REVISION_KEY, jgcNotificationSettingsRevision);
+  } catch (error) {
+    // The current tab will still reload its settings.
+  }
+}
+
+function getJgcNotificationSettingsRevision() {
+  try {
+    return localStorage.getItem(JGC_NOTIFICATION_SETTINGS_REVISION_KEY) || jgcNotificationSettingsRevision;
+  } catch (error) {
+    return jgcNotificationSettingsRevision;
+  }
+}
+
+// Use the stable auth session ID only to scope this cache. The API still enforces access.
+function getJgcNotificationSettingsSessionKey(session) {
+  try {
+    const encoded = session.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const sessionId = JSON.parse(window.atob(encoded)).session_id;
+    return sessionId && session.user.id ? session.user.id + ":" + sessionId : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+async function loadJgcNotificationSettings(client, session) {
+  if (session === undefined) {
+    const { data, error } = await client.auth.getSession();
+    if (error) throw error;
+    session = data?.session;
+  }
+  if (!session) return [];
+
+  const sessionKey = getJgcNotificationSettingsSessionKey(session);
+  const revision = getJgcNotificationSettingsRevision();
+  const storage = getJgcSupabaseAuthStorageTarget();
+  const matches = (entry) => entry && entry.sessionKey === sessionKey && entry.revision === revision;
+  if (sessionKey && matches(jgcNotificationSettingsCache)) return jgcNotificationSettingsCache.rows;
+  if (sessionKey && matches(jgcNotificationSettingsRequest)) return jgcNotificationSettingsRequest.promise;
+
+  const load = async () => {
+    if (sessionKey && revision === getJgcNotificationSettingsRevision()) {
+      if (matches(jgcNotificationSettingsCache)) return jgcNotificationSettingsCache.rows;
+      try {
+        const saved = JSON.parse(storage.getItem(JGC_NOTIFICATION_SETTINGS_CACHE_KEY));
+        if (matches(saved) && Array.isArray(saved.rows)) {
+          jgcNotificationSettingsCache = saved;
+          return saved.rows;
+        }
+      } catch (error) {
+        // Read through if storage is unavailable or corrupt.
+      }
+    }
+
+    const { data, error } = await client
+      .from("notification_settings")
+      .select("id,notification_type,label,description,employee_enabled,supervisor_enabled,admin_enabled")
+      .order("label", { ascending: true });
+    if (error) throw error;
+
+    const rows = data || [];
+    if (sessionKey && matches(jgcNotificationSettingsRequest) && revision === getJgcNotificationSettingsRevision()) {
+      jgcNotificationSettingsCache = { sessionKey, revision, rows };
+      try {
+        storage.setItem(JGC_NOTIFICATION_SETTINGS_CACHE_KEY, JSON.stringify(jgcNotificationSettingsCache));
+      } catch (error) {
+        // This tab can still reuse the settings in memory.
+      }
+    }
+    return rows;
+  };
+
+  if (!sessionKey) return load();
+
+  const request = { sessionKey, revision };
+  jgcNotificationSettingsRequest = request;
+  // A second tab starting at the same time can read the first tab's result.
+  request.promise = (storage === localStorage && navigator.locks
+    ? navigator.locks.request(JGC_NOTIFICATION_SETTINGS_CACHE_KEY, load)
+    : load()).finally(() => {
+    if (jgcNotificationSettingsRequest === request) jgcNotificationSettingsRequest = null;
+  });
+  return request.promise;
+}
+
+// Explicit admin sends still consult current settings, including changes from another device.
 async function getJgcNotificationSetting(client, notificationType) {
   if (!client || !notificationType) {
     return null;
@@ -4865,14 +4974,13 @@ function jgcTimesheetEntryMatchesWoRequest(entry, request) {
   return jobMatches && entryDate === String(request && request.dateValue || "");
 }
 
-async function loadJgcWoRequestedHourNotifications(client) {
+async function loadJgcWoRequestedHourNotifications(client, setting) {
   const worker = getCurrentWorkerRecord();
 
   if (!client || !worker || !worker.key) {
     return [];
   }
 
-  const setting = await getJgcNotificationSetting(client, "wo_hours_requested");
 
   if (!getJgcNotificationSettingEnabled(setting, "worker")) {
     return [];
@@ -5002,14 +5110,13 @@ async function loadJgcWoRequestedHourNotifications(client) {
   }
 }
 
-async function loadJgcSafetyAcknowledgementNotifications(client) {
+async function loadJgcSafetyAcknowledgementNotifications(client, setting) {
   const worker = getCurrentWorkerRecord();
 
   if (!client || !worker || !worker.key) {
     return [];
   }
 
-  const setting = await getJgcNotificationSetting(client, "jsa_acknowledgement");
 
   if (!getJgcNotificationSettingEnabled(setting, worker.role || "worker")) {
     return [];
@@ -5123,14 +5230,13 @@ async function loadJgcSafetyAcknowledgementNotifications(client) {
   }
 }
 
-async function loadJgcPendingAccountNotifications(client) {
+async function loadJgcPendingAccountNotifications(client, setting) {
   const worker = getCurrentWorkerRecord();
 
   if (!client || !isAdminWorker(worker.key, worker.role, worker.email)) {
     return [];
   }
 
-  const setting = await getJgcNotificationSetting(client, "admin_account_pending");
 
   if (!getJgcNotificationSettingEnabled(setting, "admin")) {
     return [];
@@ -5217,7 +5323,7 @@ async function loadJgcPendingAccountNotifications(client) {
   }
 }
 
-async function createJgcPortalNotifications(client, notificationType, recipients, payload) {
+async function createJgcPortalNotifications(client, notificationType, recipients, payload, cachedSetting) {
   const notificationClient = client || createJgcSupabaseClient();
   const cleanType = String(notificationType || "").trim();
   const settings = payload || {};
@@ -5253,7 +5359,7 @@ async function createJgcPortalNotifications(client, notificationType, recipients
     return { ok: true, skipped: true, reason: "no recipients", inserted: 0, notificationIds: [] };
   }
 
-  const setting = await getJgcNotificationSetting(notificationClient, cleanType);
+  const setting = cachedSetting === undefined ? await getJgcNotificationSetting(notificationClient, cleanType) : cachedSetting;
   const seen = new Set();
   const filteredRecipients = recipientRows.filter((recipient) => {
     if (!getJgcNotificationSettingEnabled(setting, recipient.notification_role)) {
@@ -5342,7 +5448,7 @@ async function createJgcPortalNotifications(client, notificationType, recipients
   }
 }
 
-async function syncJgcLocalNotificationsToDatabase(client, notifications) {
+async function syncJgcLocalNotificationsToDatabase(client, notifications, settingsByType) {
   const notificationClient = client || createJgcSupabaseClient();
   const worker = getCurrentWorkerRecord();
   const status = document.getElementById("jgcPushLastResult");
@@ -5393,7 +5499,7 @@ async function syncJgcLocalNotificationsToDatabase(client, notifications) {
       metadata: Object.assign({}, notificationMetadata, {
         local_notification_id: notification.id
       })
-    });
+    }, settingsByType.get(notification.notification_type) || null);
 
     if (status && result && result.skipped) {
       status.textContent = "Push sync skipped: " + (result.reason || "not eligible") + ".";
@@ -5686,7 +5792,7 @@ function renderJgcNotificationPanel() {
 }
 
 async function loadJgcNotifications() {
-  if (!shouldActivateJgcNotificationBell() || jgcNotificationLoadInFlight) {
+  if (document.hidden || navigator.onLine === false || !shouldActivateJgcNotificationBell() || jgcNotificationLoadInFlight) {
     return;
   }
 
@@ -5700,7 +5806,10 @@ async function loadJgcNotifications() {
 
   try {
     const worker = getCurrentWorkerRecord();
-    const currentUserId = await getJgcNotificationCurrentUserId(client);
+    const { data: authData } = await client.auth.getSession();
+    const session = authData?.session;
+    if (document.hidden || !session) return;
+    const currentUserId = session.user.id;
     const { data, error } = await client
       .from("notifications")
       .select("id,notification_type,title,message,link_url,source_table,source_id,target_profile_id,target_worker_key,target_worker_email,target_role,metadata,created_at,expires_at")
@@ -5727,10 +5836,17 @@ async function loadJgcNotifications() {
       return Number.isNaN(expiresAt) || expiresAt > now;
     });
 
+    if (document.hidden) return;
+    const settings = await loadJgcNotificationSettings(client, session).catch((error) => {
+      console.warn("JGC notification settings could not be loaded.", error);
+      return [];
+    });
+    if (document.hidden) return;
+    const settingsByType = new Map(settings.map((setting) => [setting.notification_type, setting]));
     const [woRequestNotifications, safetyAcknowledgementNotifications, pendingAccountNotifications] = await Promise.all([
-      loadJgcWoRequestedHourNotifications(client),
-      loadJgcSafetyAcknowledgementNotifications(client),
-      loadJgcPendingAccountNotifications(client)
+      loadJgcWoRequestedHourNotifications(client, settingsByType.get("wo_hours_requested")),
+      loadJgcSafetyAcknowledgementNotifications(client, settingsByType.get("jsa_acknowledgement")),
+      loadJgcPendingAccountNotifications(client, settingsByType.get("admin_account_pending"))
     ]);
     const tableNotificationDedupeKeys = new Set(
       tableNotifications.map(getJgcNotificationListDedupeKey).filter(Boolean)
@@ -5739,7 +5855,8 @@ async function loadJgcNotifications() {
       .concat(safetyAcknowledgementNotifications)
       .concat(pendingAccountNotifications))
       .filter((notification) => !tableNotificationDedupeKeys.has(getJgcNotificationListDedupeKey(notification)));
-    await syncJgcLocalNotificationsToDatabase(client, localNotifications);
+    if (document.hidden) return;
+    await syncJgcLocalNotificationsToDatabase(client, localNotifications, settingsByType);
 
     jgcLoadedNotificationRecords = tableNotifications.concat(localNotifications);
     jgcNotificationRecords = dedupeJgcNotificationList(jgcLoadedNotificationRecords)
@@ -5751,6 +5868,10 @@ async function loadJgcNotifications() {
     console.warn("JGC notifications could not be loaded.", error);
   } finally {
     jgcNotificationLoadInFlight = false;
+    if (jgcNotificationRefreshPending) {
+      jgcNotificationRefreshPending = false;
+      loadJgcNotifications();
+    }
   }
 }
 
@@ -5949,11 +6070,33 @@ function activateJgcNotificationBell() {
     }
   });
 
-  runJgcBackgroundTask(function() {
+  let notificationTimer = null;
+  let pushUiChecked = false;
+  function updateNotificationPolling() {
+    if (notificationTimer !== null) window.clearInterval(notificationTimer);
+    notificationTimer = null;
+    if (document.hidden || navigator.onLine === false) return;
+
     loadJgcNotifications();
-    refreshJgcPushUi();
+    notificationTimer = window.setInterval(loadJgcNotifications, JGC_NOTIFICATION_REFRESH_INTERVAL);
+    if (!pushUiChecked) {
+      pushUiChecked = true;
+      refreshJgcPushUi();
+    }
+  }
+
+  document.addEventListener("visibilitychange", updateNotificationPolling);
+  window.addEventListener("online", updateNotificationPolling);
+  window.addEventListener("offline", updateNotificationPolling);
+  window.addEventListener("pageshow", (event) => { if (event.persisted) updateNotificationPolling(); });
+  navigator.serviceWorker?.addEventListener?.("message", (event) => {
+    if (event.data?.type !== "JGC_NOTIFICATION_RECEIVED" || document.hidden) return;
+    if (jgcNotificationLoadInFlight) jgcNotificationRefreshPending = true;
+    else loadJgcNotifications();
+  });
+  runJgcBackgroundTask(() => {
+    if (notificationTimer === null) updateNotificationPolling();
   }, 2000);
-  window.setInterval(loadJgcNotifications, 120000);
 }
 
 function isInstalledJgcPwa() {

@@ -1,4 +1,4 @@
-const JGC_RELEASE_ID = "1117";
+const JGC_RELEASE_ID = "1118";
 const JGC_CACHE_PREFIX = "jgc-portal-v";
 const JGC_CACHE_NAME = JGC_CACHE_PREFIX + JGC_RELEASE_ID;
 const JGC_APP_SHELL = [
@@ -149,7 +149,7 @@ const JGC_APP_SHELL = [
   "./notification-settings-design-system.css?v=4",
   "./acknowledgement-design-system.css?v=3",
   "./login-design-system.css?v=12",
-  "./common.js?v=82",
+  "./common.js?v=83",
   "./certificate-renewals.js?v=2",
   "./admin-global-search.js?v=11",
   "./accounting-workbook.js?v=9",
@@ -404,6 +404,13 @@ self.addEventListener("push", (event) => {
   };
 
   event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true })
+    .then((pages) => {
+      for (const page of pages) {
+        if (page.visibilityState === "visible") page.postMessage({ type: "JGC_NOTIFICATION_RECEIVED" });
+      }
+    })
+    .catch(() => {}));
 });
 
 self.addEventListener("notificationclick", (event) => {

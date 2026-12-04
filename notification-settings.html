@@ -61,7 +61,7 @@
   </main>
 
   <script src="vendor/supabase-js.min.js?v=1" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';"></script>
-  <script src="common.js?v=82"></script>
+  <script src="common.js?v=83"></script>
   <script>
     const supabaseClient = createJgcSupabaseClient();
     const worker = requireJgcWorker();
@@ -134,17 +134,8 @@
       setSettingsStatus("");
 
       try {
-        const { data, error } = await supabaseClient
-          .from("notification_settings")
-          .select("*")
-          .order("label", { ascending: true });
-
-        if (error) {
-          list.textContent = "Notification settings could not be loaded: " + (error.message || "Run supabase-notifications-setup.sql first.");
-          return;
-        }
-
-        notificationSettings = data || [];
+        const settings = await loadJgcNotificationSettings(supabaseClient);
+        notificationSettings = settings.map((setting) => ({ ...setting }));
         renderNotificationSettings();
       } catch (error) {
         list.textContent = "Notification settings could not be loaded. Run supabase-notifications-setup.sql first.";
@@ -169,10 +160,12 @@
 
       if (error) {
         setSettingsStatus("Setting could not be saved: " + (error.message || "Unknown error"));
+        invalidateJgcNotificationSettings();
         await loadNotificationSettings();
         return;
       }
 
+      invalidateJgcNotificationSettings();
       setSettingsStatus("Setting saved.");
     }
 
@@ -206,6 +199,7 @@
       document.getElementById("newNotificationType").value = "";
       document.getElementById("newNotificationLabel").value = "";
       document.getElementById("newNotificationDescription").value = "";
+      invalidateJgcNotificationSettings();
       setSettingsStatus("Notification type added.");
       await loadNotificationSettings();
     }
