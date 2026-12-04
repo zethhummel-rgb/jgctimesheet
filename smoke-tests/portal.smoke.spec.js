@@ -4511,6 +4511,125 @@ test("the PO reminder never creates the PO store on a phone that has not used PO
   await expect(page.locator(".jgc-offline-status__action")).toBeHidden();
 });
 
+for (const scenario of ["is already locked", "locks during save", "locks while offline"]) {
+  test("digital PO stops retrying when it " + scenario, async ({ page, context }) => {
+    const lockDuringSave = scenario === "locks during save";
+    const lockWhileOffline = scenario === "locks while offline";
+    await page.clock.install();
+    const profile = { ...fakeProfile, can_create_digital_pos: true };
+    await installAuthenticatedPortalState(page, profile);
+    await mockPortalServices(page, profile);
+    const id = "00000000-0000-4000-8000-000000000311";
+    const job = { id: "mock-job-26165", job_number: "26165", job_name: "Mock listed site", active: true };
+    const original = {
+      id, po_number: 31011, creator_profile_id: fakeUser.id, creator_name: "PO Tester",
+      workflow_status: "draft", email_status: "not_ready", receipt_status: "none", revision: 1,
+      order_date: "2026-12-04", job_id: lockDuringSave ? job.id : null,
+      job_name: lockDuringSave ? job.job_name : "Mock manual site", supplier_name: "Original supplier",
+      created_at: "2026-12-04T12:00:00Z"
+    };
+    let server = original;
+    const lock = () => { server = { ...original, workflow_status: "submitted", email_status: "emailed", revision: 2 }; };
+    const serverLines = [{ id: "mock-line", po_id: id, quantity_ordered: 1, description: "Portal material" }];
+    await page.route(supabaseOrigin + "/rest/v1/jobs**", route => route.fulfill({ json: [job] }));
+    await page.route(supabaseOrigin + "/rest/v1/digital_purchase_orders**", route => route.fulfill({ json: [server] }));
+    await page.route(supabaseOrigin + "/rest/v1/digital_po_items**", route => route.fulfill({ json: serverLines }));
+    let saves = 0;
+    const saveRpc = lockDuringSave ? "digital_po_save" : "digital_po_save_manual";
+    await page.route(supabaseOrigin + "/rest/v1/rpc/" + saveRpc, route => {
+      saves++;
+      if (server.revision < 3) {
+        lock();
+        return route.fulfill({ status: 500, json: { code: "55000", message: "This PO is locked. An admin must reopen it before changes can be made." } });
+      }
+      const payload = route.request().postDataJSON();
+      expect(payload.p_expected_revision).toBe(3);
+      expect(payload.p_order.supplier_name).toBe("New approved edit");
+      server = { ...server, ...payload.p_order, revision: 4 };
+      return route.fulfill({ json: server });
+    });
+
+    const url = "/purchase-orders.html?po=" + id;
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#poFormView")).toBeVisible();
+    await expect(page.locator("#poSaveButton")).toBeVisible();
+    if (lockWhileOffline) await context.setOffline(true);
+    await paperPo.to(page, "Unsaved supplier edit");
+    if (!lockDuringSave) lock();
+    await page.locator("#poSaveButton").click();
+    if (lockWhileOffline) {
+      await expect(page.locator("#poSyncBadge")).toHaveText("1 pending");
+      await page.locator("#poCloseFormButton").click();
+      await context.setOffline(false);
+    }
+    await expect(page.locator("#poNotice")).toContainText("Ask an admin to reopen it");
+    if (!lockWhileOffline) {
+      await expect(page.locator("#poFormStatusBadge")).toHaveText("Locked");
+      await page.locator("#poUnsavedEdits summary").click();
+      await expect(page.locator("#poUnsavedEditDetails")).toContainText("Unsaved supplier edit");
+    }
+    await expect(page.locator("#poSaveButton")).toBeHidden();
+    await expect(page.locator("#poSyncBadge")).toHaveText("Synced");
+    const expectedSaves = lockDuringSave ? 1 : 0;
+    await page.clock.runFor(125000);
+    expect(saves).toBe(expectedSaves);
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#poFormStatusBadge")).toHaveText("Locked");
+    await expect(page.locator("#poSyncBadge")).toHaveText("Synced");
+    await expect(page.locator("#poSupplierName")).toHaveValue("Original supplier");
+    await page.locator("#poUnsavedEdits summary").click();
+    await expect(page.locator("#poUnsavedEditDetails")).toContainText("Unsaved supplier edit");
+    expect(saves).toBe(expectedSaves);
+
+    server = { ...original, revision: 3 };
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("#poSaveButton")).toBeVisible();
+    expect(saves).toBe(expectedSaves);
+    await paperPo.to(page, "New approved edit");
+    await page.locator("#poSaveButton").click();
+    await expect(page.locator("#poSyncBadge")).toHaveText("Synced");
+    await expect(page.locator("#poSupplierName")).toHaveValue("New approved edit");
+    await expect(page.locator("#poUnsavedEdits")).toBeHidden();
+    expect(saves).toBe(expectedSaves + 1);
+  });
+}
+
+test("pending PO checks the live status before replacing its PDF", async ({ page }) => {
+  const profile = { ...fakeProfile, can_create_digital_pos: true };
+  await installAuthenticatedPortalState(page, profile);
+  await mockPortalServices(page, profile);
+  const id = "00000000-0000-4000-8000-000000000315";
+  let order = {
+    id, po_number: 31015, creator_profile_id: fakeUser.id, creator_name: "PO Tester",
+    workflow_status: "submitted", email_status: "pending", receipt_status: "none", revision: 2,
+    order_date: "2026-12-04", job_name: "Mock pending site", supplier_name: "Original supplier"
+  };
+  let writes = 0;
+  await page.route(supabaseOrigin + "/rest/v1/digital_purchase_orders**", route => route.fulfill({ json: [order] }));
+  await page.route(supabaseOrigin + "/rest/v1/digital_po_items**", route =>
+    route.fulfill({ json: [{ id: "pending-material", po_id: id, quantity_ordered: 1, description: "Portal material" }] }));
+  await page.route(supabaseOrigin + "/rest/v1/rpc/digital_po_update_pending_manual", route => {
+    writes++;
+    return route.fulfill({ status: 500, json: { code: "55000", message: "This PO is no longer pending submission and cannot be changed." } });
+  });
+  await page.goto("/purchase-orders.html?po=" + id, { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#poSaveButton")).toHaveText("Save Pending Changes");
+  await page.evaluate(() => {
+    window.poTestUploads = 0;
+    window.uploadJgcFile = async () => { window.poTestUploads++; return {}; };
+  });
+  await paperPo.to(page, "Unsaved pending change");
+  order = { ...order, email_status: "emailed", revision: 3 };
+  await page.locator("#poSaveButton").click();
+  await expect(page.locator("#poNotice")).toContainText("Ask an admin to reopen it");
+  await expect(page.locator("#poSaveButton")).toBeHidden();
+  await page.locator("#poUnsavedEdits summary").click();
+  await expect(page.locator("#poUnsavedEditDetails")).toContainText("Unsaved pending change");
+  expect(writes).toBe(0);
+  expect(await page.evaluate(() => window.poTestUploads)).toBe(0);
+});
+
 test("purchase order sync reconciles a stale local draft with a submitted server record", async ({ page }) => {
   const poProfile = Object.assign({}, fakeProfile, { can_create_digital_pos: true });
   const errors = watchRuntimeErrors(page);

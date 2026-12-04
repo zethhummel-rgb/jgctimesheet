@@ -185,6 +185,15 @@
     return /failed to fetch|load failed|networkerror|network request failed|network connection was lost|appears to be offline|timed out|lost its internet connection|tus: failed.*(progressevent|response code: n\/a)/.test(text);
   }
 
+  function isLockedSaveError(error) {
+    const message = String(error?.message || "");
+    return error?.code === "PO_LOCKED" || /^(?:This PO is locked\b|This PO is already submitted or locked\b|This PO is no longer pending submission\b|This purchase order can no longer be changed\b)/i.test(message);
+  }
+
+  function lockedSaveError() {
+    return Object.assign(new Error("This PO is locked. Ask an admin to reopen it before editing."), { code: "PO_LOCKED" });
+  }
+
   // The PO is already on this phone: say so calmly instead of "failed".
   function showWaitingToSend(draft, submitting) {
     showNotice(formatPoNumber(draft.po.po_number) + " is saved on this phone. The signal is too weak to "
@@ -580,20 +589,19 @@
     }
   }
 
-  async function loadServerRecords() {
+  async function loadServerRecords(id) {
     if (!navigator.onLine) {
       return;
     }
-    const poResult = await state.client
-      .from("digital_purchase_orders")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(500);
+    const query = state.client.from("digital_purchase_orders").select("*");
+    const poResult = id ? await query.eq("id", id).limit(1)
+      : await query.order("created_at", { ascending: false }).limit(500);
     if (poResult.error) {
       throw poResult.error;
     }
 
     const records = poResult.data || [];
+    if (id && !records.some(record => record.id === id)) return;
     const ids = records.map((record) => record.id);
     let items = [];
     if (ids.length) {
@@ -608,13 +616,15 @@
       items = itemResult.data || [];
     }
 
-    state.serverRecords = records.map((record) => Object.assign({}, record, {
+    const loaded = records.map((record) => Object.assign({}, record, {
       items: items.filter((item) => item.po_id === record.id)
     }));
+    state.serverRecords = id ? [...loaded, ...state.serverRecords.filter(record => record.id !== id)] : loaded;
     await setMeta(cacheKeyForUser("server_records"), state.serverRecords);
 
-    for (const record of state.serverRecords) {
-      if (record.receipt_status === "deleted") {
+    for (const record of loaded) {
+      const draft = getDraft(record.id);
+      if (record.receipt_status === "deleted" && !draft?.dirty && !draft?.save_blocked) {
         await idbDelete(RECEIPT_STORE, record.id).catch(() => {});
       }
     }
@@ -660,6 +670,7 @@
     if (record.pending_submit || record.dirty) {
       return navigator.onLine ? "pending_sync" : "offline_draft";
     }
+    if (record.save_blocked) return "locked";
     if (record.po.email_status === "failed" || record.po.email_status === "emailed") {
       return record.po.email_status;
     }
@@ -1193,11 +1204,11 @@
     elements.submitButton.hidden = locked || Boolean(po && po.id && !canSubmitPo(po));
 
     elements.saveButton.textContent = canEditPendingSubmission(po) ? "Save Pending Changes" : "Save Draft";
-    if (canEditPendingSubmission(po)) {
+    if (!locked && canEditPendingSubmission(po)) {
       elements.saveButton.hidden = false;
       elements.submitButton.hidden = true;
     }
-    if (isPendingHandoff(po)) {
+    if (!locked && isPendingHandoff(po)) {
       editableInputs.forEach((input) => { input.disabled = true; });
       elements.addItemButton.disabled = false;
       elements.materialList.querySelectorAll("input, button").forEach((input) => { input.disabled = false; });
@@ -1209,6 +1220,52 @@
     closeJobOptions();
     renderJobNotesPanel();
     state.paper?.locked();
+  }
+
+  function renderUnsavedEdits(id) {
+    const draft = id && getDraft(id);
+    elements.unsavedEdits.hidden = !draft?.save_blocked;
+    elements.unsavedEdits.open = false;
+    if (!draft?.save_blocked) {
+      elements.unsavedEditDetails.textContent = "";
+      return;
+    }
+    const po = draft.po;
+    const fields = [
+      ["Date", formatDate(po.order_date)],
+      ["Job", [po.job_number, po.job_name].filter(Boolean).join(" – ")],
+      ["Supplier", po.supplier_name],
+      ["Notes", po.notes]
+    ];
+    const lines = fields.filter(([, value]) => value)
+      .map(([label, value]) => "<p><strong>" + label + "</strong> " + escapeText(value) + "</p>");
+    const materials = (draft.items || []).map(item =>
+      "<li>" + escapeText([item.quantity_ordered, item.description].filter(Boolean).join(" × ")) + "</li>");
+    elements.unsavedEditDetails.innerHTML = lines.join("") + (materials.length ? "<ul>" + materials.join("") + "</ul>" : "");
+  }
+
+  function showLockedSave(id) {
+    const server = getServerRecord(id);
+    const draft = getDraft(id);
+    const po = server || draft?.po;
+    const prefix = po?.po_number ? formatPoNumber(po.po_number) : "This PO";
+    if (state.activeId === id) {
+      setFormLocked(true, po);
+      elements.formStatusBadge.textContent = "Locked";
+      elements.formStatusBadge.className = badgeClass("warning");
+      renderUnsavedEdits(id);
+    }
+    const next = server && canEditPendingSubmission(server)
+      ? "Open the PO again to check whether it can still be edited."
+      : "Ask an admin to reopen it before editing.";
+    showNotice(prefix + " is locked. " + next + (draft?.save_blocked ? " Unsaved edits are available on this device." : ""), "warning");
+  }
+
+  async function currentPoStatus(id) {
+    const result = await state.client.from("digital_purchase_orders")
+      .select("id,workflow_status,email_status,revision").eq("id", id).maybeSingle();
+    if (result.error) throw result.error;
+    return result.data?.id === id ? result.data : null;
   }
 
   async function openForm(id) {
@@ -1257,8 +1314,14 @@
     const currentStatus = record ? compositeStatus(record) : "draft";
     elements.formStatusBadge.textContent = statusLabel(currentStatus);
     elements.formStatusBadge.className = badgeClass(currentStatus === "failed" || currentStatus === "cancelled" ? "danger" : (currentStatus === "pending_sync" || currentStatus === "offline_draft" ? "warning" : "green"));
-    const locked = Boolean(po.id && !EDITABLE_STATUSES.has(po.workflow_status) && !isPendingHandoff(po) && !canEditPendingSubmission(po));
+    const blocked = po.id && getDraft(po.id)?.save_blocked;
+    const cached = po.id && getServerRecord(po.id);
+    const stillBlocked = blocked && (!cached || (EDITABLE_STATUSES.has(cached.workflow_status)
+      && Number(cached.revision) <= Number(getDraft(po.id).po.revision)));
+    const locked = stillBlocked || Boolean(po.id && !EDITABLE_STATUSES.has(po.workflow_status) && !isPendingHandoff(po) && !canEditPendingSubmission(po));
     setFormLocked(locked, po);
+    renderUnsavedEdits(po.id);
+    if (blocked && locked) showLockedSave(po.id);
     renderJobNotesPanel();
 
     elements.listView.hidden = true;
@@ -1461,12 +1524,13 @@
       po,
       items: formData.items,
       job_note_links: collectJobNoteLinks(),
-      dirty: true,
+      dirty: !settings.blocked,
+      save_blocked: Boolean(settings.blocked),
       defer_sync_until_valid: !formData.order_date || !validateJobEntry(),
       assignment_dirty: false,
       desired_assigned_profile_id: null,
-      pending_submit: Boolean(settings.submit || (record && record.pending_submit)),
-      pending_cancel: Boolean(record && record.pending_cancel),
+      pending_submit: !settings.blocked && Boolean(settings.submit || (record && record.pending_submit)),
+      pending_cancel: !settings.blocked && Boolean(record && record.pending_cancel),
       updated_local_at: new Date().toISOString()
     };
     await idbPut(DRAFT_STORE, draft);
@@ -1529,6 +1593,11 @@
     if (!items.length || items.some((item) => !item.description)) {
       throw new Error("Enter a description for every material row before saving changes.");
     }
+
+    const lookup = await state.client.rpc("digital_po_lookup_pending", { p_po_number: record.po.po_number });
+    if (lookup.error?.code === "P0002" || (!lookup.error && !lookup.data?.po)) throw lockedSaveError();
+    if (lookup.error) throw lookup.error;
+    if (lookup.data.po.revision !== record.po.revision) throw new Error("This PO changed on another device. Open it again before saving.");
     const pdfData = Object.assign({}, record.po, {
       items,
       last_edited_by_name: state.profile.display_name
@@ -1566,6 +1635,10 @@
     if (!formData.order_date || !validateJobEntry() || !formData.supplier_name || !formData.items.some((item) => item.description)) {
       throw new Error("Date, a listed job or manual job name, supplier, and at least one material description are required.");
     }
+
+    const latest = await currentPoStatus(record.id);
+    if (latest && (latest.workflow_status !== "submitted" || latest.email_status !== "pending")) throw lockedSaveError();
+    if (latest && latest.revision !== record.po.revision) throw new Error("This PO changed on another device. Refresh it before saving.");
 
     const pdfData = Object.assign({}, record.po, formData, {
       items: formData.items,
@@ -1642,17 +1715,40 @@
     if (state.activeId === draft.id) closeForm();
   }
 
-  async function reconcileSettledServerDrafts() {
+  function hasDifferentDraftEdits(draft, server) {
+    const editableFields = ["order_date", "job_id", "job_number", "job_name", "supplier_name", "notes"];
+    const value = input => String(input ?? "").trim();
+    if (editableFields.some(field => value(draft.po[field]) !== value(server[field]))) return true;
+    const materials = items => (items || []).map(item => {
+      const quantity = value(item.quantity_ordered);
+      return [quantity && Number.isFinite(Number(quantity)) ? Number(quantity) : quantity, value(item.description)];
+    });
+    return JSON.stringify(materials(draft.items)) !== JSON.stringify(materials(server.items));
+  }
+
+  async function reconcileSettledServerDrafts(locked) {
     const reconciled = [];
     for (const draft of state.drafts.slice()) {
       const server = getServerRecord(draft.id);
       if (!server) {
         continue;
       }
+      if (draft.save_blocked) {
+        if (draft.pending_cancel && ["closed", "cancelled"].includes(server.workflow_status)) {
+          await persistDraft(Object.assign({}, draft, { pending_cancel: false }));
+        }
+        continue;
+      }
 
       const serverIsSettled = !EDITABLE_STATUSES.has(server.workflow_status);
       const cancellationAlreadyAccepted = draft.pending_cancel && server.workflow_status === "cancelled";
       if ((!draft.pending_cancel && serverIsSettled) || cancellationAlreadyAccepted) {
+        if (!draft.pending_cancel && serverIsSettled && (draft.dirty || draft.pending_submit)
+          && (state.activeId === draft.id || hasDifferentDraftEdits(draft, server))) {
+          await pauseLockedDraft(draft);
+          locked.push(draft.id);
+          continue;
+        }
         await idbDelete(DRAFT_STORE, draft.id);
         await idbDelete(RECEIPT_STORE, draft.id).catch(() => {});
         state.drafts = state.drafts.filter((item) => item.id !== draft.id);
@@ -1663,6 +1759,19 @@
       }
     }
     return reconciled;
+  }
+
+  async function pauseLockedDraft(draft) {
+    await persistDraft(Object.assign({}, draft, {
+      dirty: false, assignment_dirty: false, pending_submit: false, pending_cancel: false, save_blocked: true
+    }));
+  }
+
+  async function refreshAfterLock(id) {
+    // The write has already been stopped. A dropped connection during this read must not requeue it.
+    await loadServerRecords(id).catch(() => {});
+    state.handoffRecordIds.delete(id);
+    renderList();
   }
 
   async function refreshDraftDeviceAuthorization(draft) {
@@ -1754,21 +1863,34 @@
     if (sendsInFlight.has(key)) {
       return sendsInFlight.get(key);
     }
-    const sending = syncDraftNow(id).finally(() => sendsInFlight.delete(key));
+    const sending = syncDraftNow(id).catch(async error => {
+      if (isLockedSaveError(error)) {
+        const draft = await idbGet(DRAFT_STORE, id);
+        if (draft && !draft.save_blocked) await pauseLockedDraft(draft);
+        await refreshAfterLock(id);
+      }
+      throw error;
+    }).finally(() => sendsInFlight.delete(key));
     sendsInFlight.set(key, sending);
     return sending;
   }
 
   async function syncDraftNow(id) {
     const owner = offlineAccountId();
-    let draft = getDraft(id);
+    const draft = await idbGet(DRAFT_STORE, id);
     if (!draft || !navigator.onLine || draft.defer_sync_until_valid) {
       return draft;
     }
+    if (draft.save_blocked && !draft.pending_cancel) throw lockedSaveError();
 
     await refreshDraftDeviceAuthorization(draft);
     if (owner !== offlineAccountId()) throw new Error("Account changed while syncing offline work.");
 
+    if (draft.dirty || draft.pending_submit) {
+      // New offline POs don't have a server revision until their first save.
+      const latest = draft.po.revision != null || getServerRecord(id) ? await currentPoStatus(id) : null;
+      if (latest && !EDITABLE_STATUSES.has(latest.workflow_status)) throw lockedSaveError();
+    }
     if (draft.dirty) {
       const saveResult = await state.client.rpc(draft.po.job_id ? "digital_po_save" : "digital_po_save_manual", {
         p_order: draft.po,
@@ -1785,17 +1907,18 @@
     }
 
     if (draft.pending_cancel) {
+      const current = draft.save_blocked ? getServerRecord(id) : null;
       const cancelResult = await state.client.rpc("digital_po_cancel", {
         p_po_id: draft.id,
-        p_expected_revision: draft.po.revision
+        p_expected_revision: current?.revision ?? draft.po.revision
       });
       if (cancelResult.error) {
         throw cancelResult.error;
       }
-      draft.po = cancelResult.data;
+      if (!draft.save_blocked) draft.po = cancelResult.data;
       draft.pending_cancel = false;
       await persistDraft(draft);
-      await updateServerRecord(draft.po, draft.items);
+      await updateServerRecord(cancelResult.data, current?.items ?? draft.items);
       state.client.functions.invoke("send-digital-po-email", {
         body: { action: "cancellation_notification", po_id: draft.id }
       }).catch(() => {});
@@ -1813,18 +1936,20 @@
       return;
     }
     state.syncing = true;
+    const openRecord = state.activeId && getRecord(state.activeId);
     updateSyncBadge();
     const failures = [];
     const waiting = [];
     const discarded = [];
     const reconciled = [];
+    const locked = [];
     try {
       await loadProfileOnline();
       await loadReferencesOnline();
       await refreshDeviceContext();
       await loadServerRecords();
       state.drafts = await idbGetAll(DRAFT_STORE);
-      reconciled.push(...await reconcileSettledServerDrafts());
+      reconciled.push(...await reconcileSettledServerDrafts(locked));
       for (const draft of state.drafts.filter((item) => !item.defer_sync_until_valid && (item.dirty || item.assignment_dirty || item.pending_submit || item.pending_cancel))) {
         try {
           await syncDraft(draft.id);
@@ -1832,6 +1957,8 @@
           if (isMissingPurchaseOrderError(error)) {
             await discardDeletedLocalDraft(draft);
             discarded.push(formatPoNumber(draft.po.po_number));
+          } else if (isLockedSaveError(error)) {
+            locked.push(draft.id);
           } else if (isConnectionProblem(error)) {
             waiting.push(formatPoNumber(draft.po.po_number));
           } else {
@@ -1843,7 +1970,16 @@
       state.drafts = await idbGetAll(DRAFT_STORE);
       renderReferenceOptions();
       renderList();
-      if (failures.length || discarded.length || (settings.showSuccess && reconciled.length)) {
+      const current = openRecord?.id === state.activeId && getServerRecord(openRecord.id);
+      const wasEditable = openRecord && (EDITABLE_STATUSES.has(openRecord.po.workflow_status)
+        || canEditPendingSubmission(openRecord.po) || isPendingHandoff(openRecord.po));
+      if (current && wasEditable && !state.formLocked && !EDITABLE_STATUSES.has(current.workflow_status)
+        && !canEditPendingSubmission(current) && !(isPendingHandoff(current) && current.email_status === "pending")) {
+        locked.push(current.id);
+      }
+      if (locked.length && (locked.includes(state.activeId) || !failures.length)) {
+        showLockedSave(locked.includes(state.activeId) ? state.activeId : locked[0]);
+      } else if (failures.length || discarded.length || (settings.showSuccess && reconciled.length)) {
         const messages = [];
         if (discarded.length) messages.push(discarded.join(", ") + " removed because it was deleted by an admin.");
         if (reconciled.length) messages.push(reconciled.join(", ") + " updated to match the submitted portal record.");
@@ -1909,7 +2045,9 @@
       if (!state.activeId) renderList();
       showNotice(formatPoNumber(draft.po.po_number) + (submitting ? " submitted. It will email at 8:00 AM tomorrow." : " saved."));
     } catch (error) {
-      if (!isConnectionProblem(error)) {
+      if (isLockedSaveError(error)) {
+        showLockedSave(draft.id);
+      } else if (!isConnectionProblem(error)) {
         if (submitting) showSubmitError(error); else showNotice(error.message || "PO could not be saved.", "error");
       }
     } finally {
@@ -1930,10 +2068,12 @@
   async function handleSave(event) {
     event.preventDefault();
     await state.paper?.settled();
+    if (state.formLocked) return;
+    const activeId = state.activeId;
+    const activeRecord = activeId ? getRecord(activeId) : null;
     elements.saveButton.disabled = true;
     let savedDraft = null;
     try {
-      const activeRecord = state.activeId ? getRecord(state.activeId) : null;
       if (activeRecord && isPendingHandoff(activeRecord.po)) {
         await savePendingMaterialChanges(activeRecord);
         return;
@@ -1955,7 +2095,15 @@
         elements.formStatusBadge.className = badgeClass("warning");
       }
     } catch (error) {
-      if (savedDraft && isConnectionProblem(error)) {
+      if (activeId && isLockedSaveError(error)) {
+        if (!savedDraft) {
+          if (activeId === state.activeId && canSubmitPo(activeRecord?.po)) {
+            await saveDraftLocally({ checkpoint: true, blocked: true });
+          }
+          await refreshAfterLock(activeId);
+        }
+        showLockedSave(activeId);
+      } else if (savedDraft && isConnectionProblem(error)) {
         showWaitingToSend(savedDraft, false);
       } else {
         showNotice(error.message || "PO could not be saved.", "error");
@@ -1968,6 +2116,7 @@
 
   async function handleSubmit() {
     await state.paper?.settled();
+    if (state.formLocked) return;
     elements.submitButton.disabled = true;
     let draft = null;
     try {
@@ -1996,7 +2145,9 @@
       showPurchaseOrderList("pending");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
-      if (draft && isConnectionProblem(error)) {
+      if (draft && isLockedSaveError(error)) {
+        showLockedSave(draft.id);
+      } else if (draft && isConnectionProblem(error)) {
         showWaitingToSend(draft, true);
         showPurchaseOrderList("pending");
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2362,6 +2513,8 @@
       revision: byId("poRevision"),
       numberDisplay: byId("poNumberDisplay"),
       formStatusBadge: byId("poFormStatusBadge"),
+      unsavedEdits: byId("poUnsavedEdits"),
+      unsavedEditDetails: byId("poUnsavedEditDetails"),
       closeFormButton: byId("poCloseFormButton"),
       orderDate: byId("poOrderDate"),
       jobPicker: byId("poJobPicker"),
