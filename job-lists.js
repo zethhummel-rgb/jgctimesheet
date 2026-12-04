@@ -336,7 +336,7 @@
   }
 
   // The editor's job box is the shared job picker (jgc-design-system.css), as on Work Orders, PO and
-  // Timesheet: a picked job locks and the X removes it. #jobListJob keeps the job id for saving; a saved
+  // Timesheet: a picked job locks and the X removes it. The hidden field keeps the job id for saving; a saved
   // note's job can't change, so its X stays disabled (and hidden).
   function renderJobPicker() {
     const jobId = elements.job.value;
@@ -1651,7 +1651,7 @@
     elements.form = byId("jobListForm");
     elements.listId = byId("jobListId");
     elements.title = byId("jobListTitle");
-    elements.job = byId("jobListJob");
+    elements.job = byId("jobListSelectedJobId");
     elements.jobPicker = byId("jobListJobPicker");
     elements.jobSearch = byId("jobListJobSearch");
     elements.jobClear = byId("jobListJobClear");

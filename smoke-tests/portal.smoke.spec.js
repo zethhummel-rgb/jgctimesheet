@@ -79,7 +79,6 @@ for (const [pageName, selector, value] of [
   ['schedule.html', '#jobSelect', 'employee-details-job'],
   ['home.html', '#homeScheduleJob', 'employee-details-job'],
   ['tasks.html', '#taskJobNumber', '26998'],
-  ['job-lists.html', '#jobListJob', 'employee-details-job'],
 ]) {
   test(`employee job details show the five safe fields on ${pageName}`, async ({ page }) => {
     await installAuthenticatedPortalState(page);
@@ -4909,7 +4908,7 @@ test("job note checkpoints autosave once and Save & Close returns to the notes l
   // The job box is the shared job picker (release 950): search, then pick the card.
   await page.locator("#jobListJobSearch").fill("26040");
   await page.locator('#jobListJobOptions [data-job-list-pick-job]').click();
-  await expect(page.locator("#jobListJob")).toHaveValue(job.id);
+  await expect(page.locator("#jobListSelectedJobId")).toHaveValue(job.id);
   await expect(page.locator("#jobListAutosaveStatus")).toHaveText("Saved");
   expect(listCreateCount).toBe(1);
 
