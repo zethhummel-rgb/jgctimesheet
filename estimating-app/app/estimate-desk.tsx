@@ -78,7 +78,7 @@ import {
   type ViewKey,
 } from "../lib/estimator-data";
 import { proposalCostBreakdownLineOptions, proposalCostBreakdownRows, selectedProposalCostBreakdownCategories, selectedProposalCostBreakdownLineIds } from "../lib/proposal-cost-breakdown";
-import { mergeConcurrentEstimatorState } from "../lib/estimator-state-sync";
+import { mergeConcurrentEstimatorState, sameQuoteContent, sameWorkspaceContent } from "../lib/estimator-state-sync";
 import { nextAvailableQuoteNumber } from "../lib/quote-numbering";
 import { nextSubcontractPurchaseOrderNumber } from "../lib/subcontract-po-numbering";
 import { purchaseOrderVendorAddress } from "../lib/purchase-order-vendor";
@@ -1167,6 +1167,10 @@ export interface CurrentEstimator {
 
 type JobCostingStatus = "idle" | "loading" | "ready" | "restricted" | "error" | "unavailable";
 
+const SAVE_IDLE_DELAY = 1500;
+const SAVE_MAX_DELAY = 6000;
+type PendingWorkspaceSave = { state: AppState; startedAt: number; dueAt: number };
+
 export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth", isAdmin: true } }: { currentEstimator?: CurrentEstimator }) {
   const [state, setState] = useState<AppState>(() => createDefaultState());
   const [ready, setReady] = useState(false);
@@ -1208,15 +1212,21 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
   const [jobCostingStatus, setJobCostingStatus] = useState<JobCostingStatus>("idle");
   const [jobCostingMessage, setJobCostingMessage] = useState("");
   const saveTimer = useRef<number | null>(null);
-  const saveInFlight = useRef(false);
-  const pendingSave = useRef<AppState | null>(null);
-  const lastSavedSnapshot = useRef("");
+  const saveInFlight = useRef<Promise<boolean> | null>(null);
+  const savingState = useRef<AppState | null>(null);
+  const pendingSave = useRef<PendingWorkspaceSave | null>(null);
+  const lastSavedState = useRef<AppState | null>(null);
+  const workspaceConfirmed = useRef(false);
+  const saveFailed = useRef(false);
   const savedQuoteNumbers = useRef(new Map<string, string>());
   const savedPurchaseOrderNumbers = useRef(new Map<string, string>());
   const isQuoteNumberConfirmed = (quote: Quote) => !currentEstimator.id || currentEstimator.id === "local-qa"
     || isChangeNotice(quote) || savedQuoteNumbers.current.get(quote.id) === quote.number;
   const latestState = useRef(state);
   latestState.current = state;
+  const workspacePage = view === "quotes" && selectedQuoteId ? "quote/" + selectedQuoteId + "/" + quoteTab
+    : view === "jobs" && selectedJobId ? "job/" + selectedJobId + "/" + jobTab : view;
+  const previousWorkspacePage = useRef(workspacePage);
 
   const refreshJobCosting = useCallback(async () => {
     setJobCostingStatus("loading");
@@ -1237,63 +1247,82 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
     }
   }, []);
 
-  const flushPendingSave = useCallback(async () => {
-    if (saveInFlight.current || !pendingSave.current) return;
-    const stateToSave = pendingSave.current;
+  const clearSaveTimer = useCallback(() => {
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+  }, []);
+
+  const confirmWorkspaceState = useCallback((saved: AppState, updatedAt?: string) => {
+    lastSavedState.current = saved;
+    workspaceConfirmed.current = true;
+    savedPurchaseOrderNumbers.current = new Map(saved.jobs.flatMap(job => (job.purchaseOrders ?? []).map(order => [order.id, order.number] as const)));
+    savedQuoteNumbers.current = new Map(saved.quotes.map(quote => [quote.id, quote.number]));
+    if (updatedAt) setLastSaved(updatedAt);
+  }, []);
+
+  const flushPendingSave = useCallback(function flush(retry = false): Promise<boolean> {
+    clearSaveTimer();
+    if (saveInFlight.current) return saveInFlight.current;
+    if (saveFailed.current && !retry) return Promise.resolve(false);
+    const queued = pendingSave.current;
+    if (!queued) return Promise.resolve(true);
+    const stateToSave = queued.state;
     pendingSave.current = null;
-    saveInFlight.current = true;
+    savingState.current = stateToSave;
+    saveFailed.current = false;
     setSaveStatus("saving");
     setSaveErrorMessage("");
-    let saved = false;
-    try {
-      const response = await fetch("/api/state", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ state: stateToSave }),
-      });
-      const result = await response.json().catch(() => ({})) as {
-        error?: string;
-        updatedAt?: string;
-        merged?: boolean;
-        state?: AppState;
-      };
-      if (!response.ok) throw new Error(result.error || "The estimate could not be saved.");
 
-      if (result.merged && result.state) {
-        const remoteState = normalizeAppState(result.state);
-        const newerLocalState = pendingSave.current;
-        savedPurchaseOrderNumbers.current = new Map(remoteState.jobs.flatMap(job => (job.purchaseOrders ?? []).map(order => [order.id, order.number] as const)));
-        savedQuoteNumbers.current = new Map(remoteState.quotes.map(quote => [quote.id, quote.number]));
-        lastSavedSnapshot.current = JSON.stringify(remoteState);
-        if (newerLocalState) {
-          const rebased = mergeConcurrentEstimatorState(stateToSave, newerLocalState, remoteState);
-          if (!rebased.state) throw new Error("New changes overlap with another browser. Tap the save warning to retry your current values.");
-          pendingSave.current = rebased.state;
-          setState(rebased.state);
-        } else {
-          setState(remoteState);
+    const sending = Promise.resolve().then(async () => {
+      try {
+        const response = await fetch("/api/state", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ state: stateToSave }),
+        });
+        const result = await response.json().catch(() => ({})) as {
+          error?: string; saved?: boolean; updatedAt?: string; merged?: boolean; state?: AppState;
+        };
+        if (!response.ok || result.saved !== true) throw new Error(result.error || "The estimate could not be saved.");
+
+        const saved = result.merged && result.state ? normalizeAppState(result.state) : stateToSave;
+        confirmWorkspaceState(saved, result.updatedAt);
+        const pending = pendingSave.current;
+        if (saved !== stateToSave) {
+          if (pending) {
+            const rebased = mergeConcurrentEstimatorState(stateToSave, pending.state, saved);
+            if (!rebased.state) throw new Error("New changes overlap with another browser. Tap the save warning to retry your current values.");
+            pending.state = rebased.state;
+            setState(rebased.state);
+          } else {
+            setState(saved);
+          }
         }
-      } else {
-        savedPurchaseOrderNumbers.current = new Map(stateToSave.jobs.flatMap(job => (job.purchaseOrders ?? []).map(order => [order.id, order.number] as const)));
-        savedQuoteNumbers.current = new Map(stateToSave.quotes.map(quote => [quote.id, quote.number]));
-        lastSavedSnapshot.current = JSON.stringify(stateToSave);
+        if (pending && sameWorkspaceContent(pending.state, saved)) pendingSave.current = null;
+        return true;
+      } catch (error) {
+        if (!pendingSave.current) pendingSave.current = queued;
+        saveFailed.current = true;
+        setSaveErrorMessage(error instanceof Error ? error.message : "The estimate could not be saved.");
+        setSaveStatus("error");
+        return false;
+      } finally {
+        savingState.current = null;
+        saveInFlight.current = null;
+        if (!saveFailed.current) {
+          clearSaveTimer();
+          const pending = pendingSave.current;
+          if (pending) {
+            saveTimer.current = window.setTimeout(() => void flush(), Math.max(0, pending.dueAt - performance.now()));
+          } else {
+            setSaveStatus("saved");
+          }
+        }
       }
-
-      setLastSaved(result.updatedAt || new Date().toISOString());
-      saved = true;
-    } catch (error) {
-      if (!pendingSave.current) pendingSave.current = stateToSave;
-      setSaveErrorMessage(error instanceof Error ? error.message : "The estimate could not be saved.");
-      setSaveStatus("error");
-    } finally {
-      saveInFlight.current = false;
-      if (saved && pendingSave.current) {
-        window.setTimeout(() => void flushPendingSave(), 0);
-      } else if (saved) {
-        setSaveStatus("saved");
-      }
-    }
-  }, []);
+    });
+    saveInFlight.current = sending;
+    return sending;
+  }, [clearSaveTimer, confirmWorkspaceState]);
 
   useEffect(() => {
     let active = true;
@@ -1305,24 +1334,21 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
       .then((payload) => {
         if (!active) return;
         const loadedState = normalizeAppState(payload.state);
-        savedPurchaseOrderNumbers.current = new Map(loadedState.jobs.flatMap(job => (job.purchaseOrders ?? []).map(order => [order.id, order.number] as const)));
-        savedQuoteNumbers.current = new Map(loadedState.quotes.map(quote => [quote.id, quote.number]));
-        lastSavedSnapshot.current = JSON.stringify(loadedState);
+        confirmWorkspaceState(loadedState, payload.updatedAt);
         setState(loadedState);
-        setLastSaved(payload.updatedAt);
         setSaveStatus("saved");
         setReady(true);
       })
       .catch(() => {
         if (!active) return;
-        lastSavedSnapshot.current = JSON.stringify(latestState.current);
+        lastSavedState.current = latestState.current;
         setSaveStatus("offline");
         setReady(true);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [confirmWorkspaceState]);
 
   useEffect(() => {
     const preventNumberStepping = (event: KeyboardEvent) => {
@@ -1343,18 +1369,63 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ready) return;
-    const snapshot = JSON.stringify(state);
-    if (snapshot === lastSavedSnapshot.current) return;
-    pendingSave.current = state;
-    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    const leavingPage = workspacePage !== previousWorkspacePage.current;
+    previousWorkspacePage.current = workspacePage;
+    const baseline = savingState.current ?? lastSavedState.current;
+    if (!saveFailed.current && baseline && sameWorkspaceContent(baseline, state)) {
+      if (!pendingSave.current) return;
+      pendingSave.current = null;
+      clearSaveTimer();
+      if (!saveInFlight.current) setSaveStatus(workspaceConfirmed.current ? "saved" : "offline");
+      return;
+    }
+
+    const now = performance.now();
+    let pending = pendingSave.current;
+    if (!pending || !sameWorkspaceContent(pending.state, state)) {
+      const startedAt = pending?.startedAt ?? now;
+      pending = { state, startedAt, dueAt: Math.min(now + SAVE_IDLE_DELAY, startedAt + SAVE_MAX_DELAY) };
+      pendingSave.current = pending;
+    }
+    if (saveFailed.current) return;
     setSaveStatus("saving");
-    saveTimer.current = window.setTimeout(() => void flushPendingSave(), 700);
-    return () => {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    clearSaveTimer();
+    if (leavingPage) {
+      pending.dueAt = now;
+      void flushPendingSave();
+    } else if (!saveInFlight.current) {
+      saveTimer.current = window.setTimeout(() => void flushPendingSave(), Math.max(0, pending.dueAt - now));
+    }
+  }, [state, ready, workspacePage, flushPendingSave, clearSaveTimer]);
+
+  useEffect(() => clearSaveTimer, [clearSaveTimer]);
+
+  useEffect(() => {
+    if (saveStatus !== "saving" && saveStatus !== "error") return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      if (!pendingSave.current && !saveInFlight.current) return;
+      event.preventDefault();
+      event.returnValue = "";
     };
-  }, [state, ready, flushPendingSave]);
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [saveStatus]);
+
+  const saveBeforeFollowingLink = async (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+      || (!pendingSave.current && !saveInFlight.current)) return;
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+    const url = new URL(link.href);
+    if (url.origin !== window.location.origin || url.pathname === window.location.pathname) return;
+    event.preventDefault();
+    while (pendingSave.current || saveInFlight.current) {
+      if (!await flushPendingSave()) return;
+    }
+    window.location.assign(url.href);
+  };
 
   useEffect(() => {
     if (!ready) return;
@@ -1475,15 +1546,16 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
   ) => {
     setState((current) => {
       let changed = false;
-      const next = {
-        ...current,
-        quotes: current.quotes.map((quote) => {
-          if (quote.id !== quoteId || (!allowLocked && quote.status !== "Draft")) return quote;
-          changed = true;
-          return { ...updater(quote), updatedAt: new Date().toISOString() };
-        }),
-      };
-      return activity && changed ? addActivity(next, quoteId, activity.title, activity.detail) : next;
+      const quotes = current.quotes.map((quote) => {
+        if (quote.id !== quoteId || (!allowLocked && quote.status !== "Draft")) return quote;
+        const updated = updater(quote);
+        if (sameQuoteContent(quote, updated)) return quote;
+        changed = true;
+        return { ...updated, updatedAt: new Date().toISOString() };
+      });
+      if (!changed) return current;
+      const next = { ...current, quotes };
+      return activity ? addActivity(next, quoteId, activity.title, activity.detail) : next;
     });
   };
 
@@ -1731,11 +1803,9 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
     const result = await response.json();
     if (!response.ok || !result.state || !result.jobId) throw new Error(result.error || "The job could not be confirmed. Retry Create job to safely check the same request.");
     const savedState = normalizeAppState(result.state);
-    savedQuoteNumbers.current = new Map(savedState.quotes.map(quote => [quote.id, quote.number]));
-    lastSavedSnapshot.current = JSON.stringify(savedState);
+    confirmWorkspaceState(savedState, result.updatedAt);
     pendingSave.current = null;
     setState(savedState);
-    setLastSaved(result.updatedAt);
     setSaveStatus("saved");
     setPendingCreateJobQuoteId(null);
     setNewJobOpen(false);
@@ -2122,7 +2192,7 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
     : { tile: view, title: pageHeader?.title ?? (navItems.find((item) => item.key === view)?.label || "Settings"), description: pageHeader?.description, record: false };
 
   return (
-    <div className="desk-shell">
+    <div className="desk-shell" onClickCapture={saveBeforeFollowingLink}>
       <aside id="estimate-navigation" className={`sidebar ${sidebarOpen ? "is-open" : ""}`}>
         <div className="brand-block">
           <img className="brand-logo" src="../icon-192.png" alt="JGC" />
@@ -2177,8 +2247,8 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
               role={saveStatus === "error" ? "button" : undefined}
               tabIndex={saveStatus === "error" ? 0 : undefined}
               aria-label={saveStatus === "error" ? "Retry saving estimate" : undefined}
-              onClick={saveStatus === "error" ? () => void flushPendingSave() : undefined}
-              onKeyDown={saveStatus === "error" ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void flushPendingSave(); } } : undefined}
+              onClick={saveStatus === "error" ? () => void flushPendingSave(true) : undefined}
+              onKeyDown={saveStatus === "error" ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void flushPendingSave(true); } } : undefined}
             >
               <span className="save-dot" />
               {displaySaveStatus === "loading" && "Loading"}
@@ -3503,7 +3573,7 @@ function QuoteWorkspace({
   ];
 
   const updateQuoteField = <K extends keyof Quote>(field: K, value: Quote[K]) => {
-    mutateQuote(quote.id, (current) => ({ ...current, [field]: value, acknowledgedWarnings: {} }));
+    mutateQuote(quote.id, (current) => current[field] === value ? current : { ...current, [field]: value, acknowledgedWarnings: {} });
   };
 
   return (
