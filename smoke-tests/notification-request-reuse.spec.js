@@ -33,6 +33,7 @@ async function prepare(context) {
     settingsReads: 0,
     bellReads: 0,
     labourReads: 0,
+    acknowledgementReads: 0,
     settingsWrites: 0,
     failNextRead: false,
     notifications: [],
@@ -63,7 +64,7 @@ async function prepare(context) {
 
   await context.route("**/__notification_test.html", (route) => route.fulfill({
     contentType: "text/html",
-    body: '<!doctype html><html><head><title>Notification test</title></head><body><script src="/vendor/supabase-js.min.js"></script><script src="/common.js?v=83"></script></body></html>'
+    body: '<!doctype html><html><head><title>Notification test</title></head><body><script src="/vendor/supabase-js.min.js"></script><script src="/common.js?v=84"></script></body></html>'
   }));
   await context.route(origin + "/**", async (route) => {
     const url = new URL(route.request().url());
@@ -75,6 +76,7 @@ async function prepare(context) {
       body = state.notifications;
     }
     if (url.pathname === "/rest/v1/work_order_labour" && method === "GET") state.labourReads++;
+    if (url.pathname === "/rest/v1/safety_acknowledgements" && method === "GET") state.acknowledgementReads++;
     if (url.pathname === "/rest/v1/notification_settings") {
       if (method === "GET") {
         state.settingsReads++;
@@ -113,6 +115,7 @@ test("notification settings are read once across concurrent tabs, page loads and
   await expect(page.locator("#jgcNotificationList")).toHaveText("No notifications right now.");
   await expect(second.locator("#jgcNotificationList")).toHaveText("No notifications right now.");
   expect(state.settingsReads).toBe(1);
+  expect(state.labourReads).toBe(0);
 
   await second.evaluate(({ projectRef, session }) => {
     localStorage.setItem("sb-" + projectRef + "-auth-token", JSON.stringify(session));
@@ -174,16 +177,17 @@ test("saved settings invalidate other signed-in tabs and a failed settings reque
 
   const settings = await context.newPage();
   await settings.goto("/notification-settings.html");
-  const switchControl = settings.getByRole("checkbox", { name: "Employees receive wo_hours_requested", exact: true });
+  const switchControl = settings.getByRole("checkbox", { name: "Admins receive jsa_acknowledgement", exact: true });
   await expect(switchControl).toBeVisible();
   expect(state.settingsReads).toBe(2);
-  const initialLabourReads = state.labourReads;
+  const initialAcknowledgementReads = state.acknowledgementReads;
   await switchControl.check();
   await expect(settings.locator("#settingsStatus")).toHaveText("Setting saved.");
   expect(state.settingsWrites).toBe(1);
 
   await openBell(page);
-  await expect.poll(() => state.labourReads).toBe(initialLabourReads + 1);
+  await expect.poll(() => state.acknowledgementReads).toBe(initialAcknowledgementReads + 1);
+  expect(state.labourReads).toBe(0);
   expect(state.settingsReads).toBe(3);
 });
 

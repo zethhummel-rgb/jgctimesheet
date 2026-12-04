@@ -4778,42 +4778,6 @@ async function getJgcClearedNotificationSourceIds(client, notificationType, sour
   }
 }
 
-async function getJgcActiveNotificationSourceIds(client, notificationType, sourceTable, sourceIds, worker, profileId) {
-  const notificationClient = client || createJgcSupabaseClient();
-  const cleanType = String(notificationType || "").trim();
-  const cleanTable = String(sourceTable || "").trim();
-  const cleanIds = Array.from(new Set((Array.isArray(sourceIds) ? sourceIds : [sourceIds])
-    .map((id) => String(id || "").trim())
-    .filter(Boolean)));
-
-  if (!notificationClient || !cleanType || !cleanTable || !cleanIds.length) {
-    return new Set();
-  }
-
-  try {
-    const { data, error } = await notificationClient
-      .from("notifications")
-      .select("source_id,target_profile_id,target_worker_key,target_worker_email,target_role,cleared_at")
-      .eq("notification_type", cleanType)
-      .eq("source_table", cleanTable)
-      .in("source_id", cleanIds)
-      .is("cleared_at", null);
-
-    if (error) {
-      console.warn("Active notification records could not be checked.", error);
-      return new Set();
-    }
-
-    return new Set((data || [])
-      .filter((notification) => jgcNotificationTargetsCurrentWorker(notification, worker, profileId))
-      .map((notification) => String(notification.source_id || "").trim())
-      .filter(Boolean));
-  } catch (error) {
-    console.warn("Active notification records could not be checked.", error);
-    return new Set();
-  }
-}
-
 function getJgcNotificationListDedupeKey(notification) {
   const metadata = notification && notification.metadata && typeof notification.metadata === "object"
     ? notification.metadata
@@ -4942,172 +4906,6 @@ function getJgcWorkerAliases(worker) {
   ];
 
   return Array.from(new Set(aliases.map(normalizeWorkerName).filter(Boolean)));
-}
-
-function getJgcNotificationEntryDate(entry) {
-  const weekStartText = String(entry && entry.week_start || "");
-  const dayText = String(entry && entry.day_of_week || "");
-  const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-  const dayIndex = dayNames.indexOf(dayText);
-  const parts = weekStartText.split("-").map(Number);
-
-  if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part)) || dayIndex < 0) {
-    return "";
-  }
-
-  const date = new Date(parts[0], parts[1] - 1, parts[2]);
-  date.setDate(date.getDate() + dayIndex);
-  return date.getFullYear() + "-" +
-    String(date.getMonth() + 1).padStart(2, "0") + "-" +
-    String(date.getDate()).padStart(2, "0");
-}
-
-function jgcTimesheetEntryMatchesWoRequest(entry, request) {
-  const entryDate = getJgcNotificationEntryDate(entry);
-  const entryJobNumber = normalizeWorkerName(entry && entry.job_number);
-  const entryJobName = normalizeWorkerName(entry && entry.job_name);
-  const requestJobNumber = normalizeWorkerName(request && request.jobNumber);
-  const requestJobName = normalizeWorkerName(request && request.jobName);
-  const jobMatches = Boolean(requestJobNumber && entryJobNumber === requestJobNumber) ||
-    Boolean(requestJobName && entryJobName === requestJobName);
-
-  return jobMatches && entryDate === String(request && request.dateValue || "");
-}
-
-async function loadJgcWoRequestedHourNotifications(client, setting) {
-  const worker = getCurrentWorkerRecord();
-
-  if (!client || !worker || !worker.key) {
-    return [];
-  }
-
-
-  if (!getJgcNotificationSettingEnabled(setting, "worker")) {
-    return [];
-  }
-
-  const aliases = getJgcWorkerAliases(worker);
-
-  if (!aliases.length) {
-    return [];
-  }
-
-  try {
-    const { data: labourRows, error: labourError } = await client
-      .from("work_order_labour")
-      .select("id, work_order_id, employee_name, worker_key, hours, complete, expected, created_at")
-      .eq("expected", true)
-      .or("complete.eq.false,complete.is.null")
-      .order("created_at", { ascending: true })
-      .limit(300);
-
-    if (labourError) {
-      console.warn("WO requested-hour notifications could not load labour rows.", labourError);
-      return [];
-    }
-
-    const myLabourRows = (labourRows || []).filter((row) =>
-      aliases.includes(normalizeWorkerName(row.worker_key)) ||
-      aliases.includes(normalizeWorkerName(row.employee_name))
-    );
-
-    const workOrderIds = Array.from(new Set(myLabourRows.map((row) => row.work_order_id).filter(Boolean)));
-
-    if (!workOrderIds.length) {
-      return [];
-    }
-
-    const [workOrderResult, timesheetResult] = await Promise.all([
-      client
-        .from("work_orders")
-        .select("id, wo_number, work_order_date, job_number, job_name, status, created_at")
-        .in("id", workOrderIds),
-      client
-        .from("timesheet_entries")
-        .select("id, worker_name, week_start, day_of_week, job_name, job_number, hours")
-        .in("worker_name", aliases)
-        .limit(1000)
-    ]);
-
-    if (workOrderResult.error) {
-      console.warn("WO requested-hour notifications could not load work orders.", workOrderResult.error);
-      return [];
-    }
-
-    const existingTimesheets = timesheetResult.error ? [] : (timesheetResult.data || []);
-    const workOrdersById = {};
-    (workOrderResult.data || []).forEach((wo) => {
-      workOrdersById[wo.id] = wo;
-    });
-
-    const clearedIds = new Set(getJgcLocalClearedNotificationIds());
-    const currentUserId = await getJgcNotificationCurrentUserId(client);
-    const clearedSourceIds = await getJgcClearedNotificationSourceIds(
-      client,
-      "wo_hours_requested",
-      "work_orders",
-      workOrderIds,
-      worker,
-      currentUserId
-    );
-
-    return myLabourRows.map((row) => {
-      const wo = workOrdersById[row.work_order_id];
-
-      if (!wo || String(wo.status || "").toLowerCase() === "submitted") {
-        return null;
-      }
-
-      if (clearedSourceIds.has(String(wo.id || "").trim())) {
-        return null;
-      }
-
-      const dateValue = wo.work_order_date || "";
-      const request = {
-        jobNumber: wo.job_number || "",
-        jobName: wo.job_name || "",
-        dateValue
-      };
-
-      const alreadySubmitted = existingTimesheets.some((entry) => jgcTimesheetEntryMatchesWoRequest(entry, request));
-
-      if (alreadySubmitted) {
-        return null;
-      }
-
-      const id = "wo-request:" + row.id;
-
-      if (clearedIds.has(id)) {
-        return null;
-      }
-
-      const jobLabel = [wo.job_number, wo.job_name].filter(Boolean).join(" - ") || "Job not listed";
-      const woLabel = wo.wo_number ? "WO " + wo.wo_number : "Work Order";
-
-      return {
-        id,
-        local_only: true,
-        notification_type: "wo_hours_requested",
-        title: "WO hours requested",
-        message: [dateValue, jobLabel, woLabel].filter(Boolean).join(" - "),
-        link_url: "timesheet.html",
-        source_table: "work_orders",
-        source_id: wo.id,
-        metadata: {
-          labour_id: row.id || "",
-          wo_number: wo.wo_number || "",
-          job_number: wo.job_number || "",
-          job_name: wo.job_name || "",
-          work_order_date: wo.work_order_date || ""
-        },
-        created_at: row.created_at || wo.created_at || new Date().toISOString(),
-        expires_at: null
-      };
-    }).filter(Boolean);
-  } catch (error) {
-    console.warn("WO requested-hour notifications could not be prepared.", error);
-    return [];
-  }
 }
 
 async function loadJgcSafetyAcknowledgementNotifications(client, setting) {
@@ -5843,17 +5641,14 @@ async function loadJgcNotifications() {
     });
     if (document.hidden) return;
     const settingsByType = new Map(settings.map((setting) => [setting.notification_type, setting]));
-    const [woRequestNotifications, safetyAcknowledgementNotifications, pendingAccountNotifications] = await Promise.all([
-      loadJgcWoRequestedHourNotifications(client, settingsByType.get("wo_hours_requested")),
+    const [safetyAcknowledgementNotifications, pendingAccountNotifications] = await Promise.all([
       loadJgcSafetyAcknowledgementNotifications(client, settingsByType.get("jsa_acknowledgement")),
       loadJgcPendingAccountNotifications(client, settingsByType.get("admin_account_pending"))
     ]);
     const tableNotificationDedupeKeys = new Set(
       tableNotifications.map(getJgcNotificationListDedupeKey).filter(Boolean)
     );
-    const localNotifications = dedupeJgcNotificationList(woRequestNotifications
-      .concat(safetyAcknowledgementNotifications)
-      .concat(pendingAccountNotifications))
+    const localNotifications = dedupeJgcNotificationList(safetyAcknowledgementNotifications.concat(pendingAccountNotifications))
       .filter((notification) => !tableNotificationDedupeKeys.has(getJgcNotificationListDedupeKey(notification)));
     if (document.hidden) return;
     await syncJgcLocalNotificationsToDatabase(client, localNotifications, settingsByType);
