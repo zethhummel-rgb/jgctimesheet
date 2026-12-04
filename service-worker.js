@@ -1,4 +1,4 @@
-const JGC_RELEASE_ID = "1119";
+const JGC_RELEASE_ID = "1120";
 const JGC_CACHE_PREFIX = "jgc-portal-v";
 const JGC_CACHE_NAME = JGC_CACHE_PREFIX + JGC_RELEASE_ID;
 const JGC_APP_SHELL = [
@@ -149,7 +149,7 @@ const JGC_APP_SHELL = [
   "./notification-settings-design-system.css?v=4",
   "./acknowledgement-design-system.css?v=3",
   "./login-design-system.css?v=12",
-  "./common.js?v=83",
+  "./common.js?v=84",
   "./certificate-renewals.js?v=2",
   "./admin-global-search.js?v=11",
   "./accounting-workbook.js?v=9",

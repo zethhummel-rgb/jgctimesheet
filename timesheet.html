@@ -199,7 +199,7 @@
 </main>
 
 <script src="vendor/supabase-js.min.js?v=1" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';"></script>
-<script src="common.js?v=83"></script>
+<script src="common.js?v=84"></script>
 <script src="job-list-sync.js?v=1"></script>
 <script>
 const TIMESHEET_EMAIL_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxSW9gOO44n6eMaZyQwB-pXWmkEgbUNeSAxa6jbrTM5c_7ZgSD6RRrbO7YkFuqQl_-4/exec";
@@ -222,7 +222,6 @@ let calendarMonth = new Date();
 let selectedCalendarDate = new Date();
 let activeJobs = [];
 let woTimesheetRequests = [];
-let woTimesheetNotificationKeys = new Set();
 const PREVIOUS_TIMESHEET_RETENTION_MONTHS = 2;
 const OFFLINE_TIMESHEET_QUEUE_KEY = "pendingTimesheetSyncQueue";
 
@@ -2139,90 +2138,6 @@ function prefillTimesheetFromWoRequest(request) {
   });
 }
 
-async function ensureWoTimesheetRequestNotifications() {
-  if (!woTimesheetRequests.length || typeof createJgcPortalNotifications !== "function" || !supabaseClient) {
-    return;
-  }
-
-  const recipient = {
-    recipient_key: currentUser,
-    worker_key: currentUser,
-    display_name: currentUserDisplay || currentUser,
-    email: String(localStorage.getItem("currentUserEmail") || "").trim(),
-    role: "worker"
-  };
-  const requestWorkOrderIds = woTimesheetRequests.map((request) => request.workOrderId).filter(Boolean);
-  const currentNotificationProfileId = typeof getJgcNotificationCurrentUserId === "function"
-    ? await getJgcNotificationCurrentUserId(supabaseClient)
-    : "";
-  const clearedSourceIds = typeof getJgcClearedNotificationSourceIds === "function"
-    ? await getJgcClearedNotificationSourceIds(
-        supabaseClient,
-        "wo_hours_requested",
-        "work_orders",
-        requestWorkOrderIds,
-        typeof getCurrentWorkerRecord === "function" ? getCurrentWorkerRecord() : recipient,
-        currentNotificationProfileId
-      )
-    : new Set();
-  const activeSourceIds = typeof getJgcActiveNotificationSourceIds === "function"
-    ? await getJgcActiveNotificationSourceIds(
-        supabaseClient,
-        "wo_hours_requested",
-        "work_orders",
-        requestWorkOrderIds,
-        typeof getCurrentWorkerRecord === "function" ? getCurrentWorkerRecord() : recipient,
-        currentNotificationProfileId
-      )
-    : new Set();
-
-  for (const request of woTimesheetRequests) {
-    const notificationKey = [request.workOrderId, request.labourId, currentUser].filter(Boolean).join(":");
-
-    if (!notificationKey || woTimesheetNotificationKeys.has(notificationKey)) {
-      continue;
-    }
-
-    if (clearedSourceIds.has(String(request.workOrderId || "").trim())) {
-      continue;
-    }
-
-    if (activeSourceIds.has(String(request.workOrderId || "").trim())) {
-      continue;
-    }
-
-    woTimesheetNotificationKeys.add(notificationKey);
-
-    const jobLabel = [request.jobNumber, request.jobName].filter(Boolean).join(" - ") || "Job not listed";
-    const woLabel = request.woNumber ? "WO " + request.woNumber : "Work Order";
-
-    const result = await createJgcPortalNotifications(supabaseClient, "wo_hours_requested", [recipient], {
-      title: "WO hours requested",
-      message: [request.dayName, request.dateValue, jobLabel, woLabel].filter(Boolean).join(" - "),
-      link_url: "timesheet.html",
-      source_table: "work_orders",
-      source_id: request.workOrderId || "",
-      suppress_push: true,
-      created_by_name: currentUserDisplay || currentUser,
-      metadata: {
-        wo_number: request.woNumber || "",
-        job_number: request.jobNumber || "",
-        job_name: request.jobName || "",
-        work_order_date: request.dateValue || "",
-        labour_id: request.labourId || ""
-      }
-    });
-
-    if (!result || result.ok === false) {
-      woTimesheetNotificationKeys.delete(notificationKey);
-    }
-  }
-
-  if (typeof loadJgcNotifications === "function") {
-    await loadJgcNotifications();
-  }
-}
-
 async function loadWoTimesheetRequests() {
   if (!supabaseClient || !currentUser) {
     woTimesheetRequests = [];
@@ -2322,7 +2237,6 @@ async function loadWoTimesheetRequests() {
         return String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
       });
 
-    await ensureWoTimesheetRequestNotifications();
     renderWoTimesheetRequests();
   } catch (error) {
     console.warn("WO timesheet requests could not be prepared.", error);

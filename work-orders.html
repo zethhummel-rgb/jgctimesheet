@@ -299,7 +299,7 @@
 </dialog>
 
 <script src="vendor/supabase-js.min.js?v=1" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';"></script>
-<script src="common.js?v=83"></script>
+<script src="common.js?v=84"></script>
 <script src="job-list-sync.js?v=1"></script>
 <script src="employee-feature-access.js?v=3"></script>
 <script src="admin-housekeeping.js?v=1"></script>
@@ -2118,51 +2118,6 @@ function notifyParentWorkOrderChanged(id) {
   }, window.location.origin);
 }
 
-async function notifyWorkOrderRequestedHours(wo, previewRows, settings) {
-  if (typeof createJgcPortalNotifications !== "function" || !wo || !wo.id) {
-    return;
-  }
-
-  const saveSettings = settings || {};
-  const savedStatus = String(saveSettings.forceStatus || wo.status || "").toLowerCase();
-  const shouldNotify = saveSettings.silent || savedStatus !== "submitted";
-
-  if (!shouldNotify) {
-    return;
-  }
-
-  const recipients = (previewRows || [])
-    .filter((row) => row && !row.manual && !row.complete)
-    .map((row) => ({
-      recipient_key: row.worker_key || normalizeWorkerName(row.employee_name) || row.email || row.matched_employee_email || "",
-      profile_id: row.profile_id || null,
-      worker_key: row.worker_key || normalizeWorkerName(row.employee_name),
-      display_name: row.employee_name || "",
-      email: row.email || row.matched_employee_email || "",
-      role: "worker"
-    }));
-
-  if (!recipients.length) {
-    return;
-  }
-
-  await createJgcPortalNotifications(supabaseClient, "wo_hours_requested", recipients, {
-    title: "WO hours requested",
-    message: [wo.wo_number || "", wo.job_number || "", wo.job_name || "", wo.work_order_date || ""].filter(Boolean).join(" - "),
-    link_url: "timesheet.html",
-    source_table: "work_orders",
-    source_id: wo.id,
-    created_by_name: wo.created_by_name || worker.display || worker.key || "",
-    metadata: {
-      wo_number: wo.wo_number || "",
-      job_number: wo.job_number || "",
-      job_name: wo.job_name || "",
-      work_order_date: wo.work_order_date || "",
-      original_created_by: wo.created_by || ""
-    }
-  });
-}
-
 async function saveWorkOrder(options) {
   const settings = options || {};
   const existingWorkOrder = editingWorkOrderId ? workOrders.find((item) => item.id === editingWorkOrderId) : null;
@@ -2433,7 +2388,15 @@ async function saveWorkOrder(options) {
 
   clearLocalWorkOrderDraft();
 
-  await notifyWorkOrderRequestedHours(result.data, previewRows, settings);
+  if (values.created_by === userId || worker.role === "admin") {
+    const { error: hoursRequestError } = await supabaseClient.rpc("refresh_work_order_hours_requests", {
+      p_work_order_id: workOrderId
+    });
+    if (hoursRequestError) {
+      console.warn("Work Order hours requests could not be updated.", hoursRequestError);
+      alert("The Work Order was saved. Staff hours notifications could not be updated. Save the Work Order again to retry.");
+    }
+  }
 
   if (settings.silent) {
     await loadWorkOrders(false);
