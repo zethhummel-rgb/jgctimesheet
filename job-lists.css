@@ -169,6 +169,16 @@
   gap: var(--jgc-space-2);
 }
 
+.job-list-option-chip,
+.job-list-reminder-chip {
+  color: var(--jgc-color-text);
+  background: color-mix(in srgb, var(--jgc-color-brand-500) 14%, var(--jgc-color-surface-raised));
+  border: 1px solid color-mix(in srgb, var(--jgc-color-brand-500) 30%, transparent);
+  border-radius: var(--jgc-radius-pill);
+  font-size: var(--jgc-font-size-sm);
+  font-weight: 700;
+}
+
 .job-list-option-chip {
   min-height: 34px;
   max-width: 100%;
@@ -176,12 +186,6 @@
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  color: var(--jgc-color-text);
-  background: color-mix(in srgb, var(--jgc-color-brand-500) 14%, var(--jgc-color-surface-raised));
-  border: 1px solid color-mix(in srgb, var(--jgc-color-brand-500) 30%, transparent);
-  border-radius: var(--jgc-radius-pill);
-  font-size: var(--jgc-font-size-sm);
-  font-weight: 700;
 }
 
 .job-list-option-chip > span {
@@ -557,11 +561,6 @@
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  color: var(--jgc-color-warning);
-  background: var(--jgc-color-badge-warning);
-  border: 1px solid var(--jgc-color-warning);
-  border-radius: var(--jgc-radius-sm);
-  font-size: var(--jgc-font-size-sm);
 }
 
 .job-list-reminder-remove {

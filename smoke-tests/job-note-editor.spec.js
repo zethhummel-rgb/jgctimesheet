@@ -19,15 +19,16 @@ const SAVED_LIST = {
   status: "open", created_by: USER_ID, created_by_name: "Note Tester", created_at: "2026-09-20T12:00:00.000Z", updated_at: "2026-09-20T12:00:00.000Z", deleted_at: null
 };
 
-async function setup(page, { lists = [], items = [], members = [] } = {}) {
+async function setup(page, { lists = [], items = [], members = [], theme = "light" } = {}) {
   const b64 = v => Buffer.from(JSON.stringify(v)).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
   const user = { id: USER_ID, aud: "authenticated", role: "authenticated", email: "note-tester@johngordonconstruction.com", user_metadata: { display_name: "Note Tester" } };
   const auth = { access_token: [b64({ alg: "HS256", typ: "JWT" }), b64({ sub: USER_ID, exp: now + 3600, role: "authenticated" }), "notes-950"].join("."), refresh_token: "notes-950", expires_at: now + 3600, expires_in: 3600, token_type: "bearer", user };
   const profile = { id: USER_ID, email: user.email, display_name: "Note Tester", worker_key: "note tester", role: "worker", account_status: "approved", approved: true };
   const calls = [];
-  await page.addInitScript(({ auth }) => {
-    localStorage.setItem("jgcPortalTheme", "light");
+  await page.addInitScript(({ auth, theme }) => {
+    localStorage.setItem("jgcPortalTheme", theme);
+    localStorage.setItem("jgcPortalTheme:" + auth.user.id, theme);
     localStorage.setItem("sb-xnrljkkszoimegfivlya-auth-token", JSON.stringify(auth));
     localStorage.setItem("currentWorker", "note tester");
     localStorage.setItem("currentWorkerDisplay", "Note Tester");
@@ -37,7 +38,7 @@ async function setup(page, { lists = [], items = [], members = [] } = {}) {
     localStorage.setItem("jgcStayLoggedIn", "true");
     localStorage.setItem("jgcPushOnboarding:v1:note tester", "dismissed");
     sessionStorage.setItem("jgcActiveSession", "true");
-  }, { auth });
+  }, { auth, theme });
   await page.route(`${supabaseOrigin}/**`, route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -53,6 +54,7 @@ async function setup(page, { lists = [], items = [], members = [] } = {}) {
     const single = String(request.headers().accept || "").includes("vnd.pgrst.object");
     const rows = {
       profiles: [profile], jobs: JOBS, work_order_labour_workers: WORKERS,
+      portal_user_preferences: [{ theme }],
       employee_feature_access: WORKERS.map(worker => ({ worker_id: worker.id, feature_key: "job_notes", enabled: true })),
       job_lists: lists, job_list_members: members, job_list_items: items, job_list_reminders: []
     }[table] || [];
@@ -75,13 +77,14 @@ test("a new note picks its job from the shared job picker, which locks until the
   await search.fill("Ingleside");
   await expect(options).toHaveCount(1);
   await options.first().click();
-  await expect(page.locator("#jobListJob")).toHaveValue("job-26132");
+  await expect(page.locator("#jobListSelectedJobId")).toHaveValue("job-26132");
   await expect(search).toHaveValue("26132 - McKay Mechanical - Ingleside Development - Contract");
   await expect(search).not.toBeEditable();
   await expect(clear).toBeVisible();
+  await expect(page.locator(".jgc-employee-job-details")).toHaveCount(0);
 
   await clear.click();
-  await expect(page.locator("#jobListJob")).toHaveValue("");
+  await expect(page.locator("#jobListSelectedJobId")).toHaveValue("");
   await expect(search).toHaveValue("");
   await expect(search).toBeEditable();
   await expect(options).toHaveCount(2);
@@ -134,6 +137,46 @@ test("people and reminders show as chips, and the checklist counts what's done",
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(PHONE.width);
 });
 
+for (const [theme, viewport] of [["light", { width: 1280, height: 900 }], ["dark", PHONE]]) {
+  test("added reminder stays readable in " + theme + " mode", async ({ page }, info) => {
+    await page.setViewportSize(viewport);
+    await setup(page, { theme });
+    await page.goto("/job-lists.html", { waitUntil: "load" });
+    await expect(page.locator("html")).toHaveAttribute("data-jgc-theme", theme);
+    await page.locator("#jobListsNewButton").click();
+    await page.locator("#jobListOptions > summary").click();
+    await page.locator("#jobListReminder").fill("2030-07-26T07:00");
+    await page.locator("#jobListReminder").dispatchEvent("change");
+
+    const chip = page.locator("[data-job-list-reminder-chip]");
+    await expect(chip).toBeVisible();
+    await expect(chip).toContainText("2030");
+    await expect(page.locator("html")).toHaveAttribute("data-jgc-theme", theme);
+    const contrast = await chip.evaluate(element => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d");
+      function luminance(cssColor) {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = cssColor;
+        context.fillRect(0, 0, 1, 1);
+        const rgb = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => {
+          const channel = value / 255;
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+      }
+      const text = luminance(getComputedStyle(element.querySelector("span")).color);
+      const background = luminance(getComputedStyle(element).backgroundColor);
+      return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+    });
+    expect(contrast).toBeGreaterThanOrEqual(4.5);
+    await chip.screenshot({ path: info.outputPath("reminder.png") });
+    await chip.getByRole("button", { name: "Remove reminder" }).click();
+    await expect(chip).toHaveCount(0);
+  });
+}
+
 test("a saved note keeps its job, and the delete icon deletes the open note after confirming", async ({ page }) => {
   await page.setViewportSize(PHONE);
   const calls = await setup(page, {
@@ -145,6 +188,7 @@ test("a saved note keeps its job, and the delete icon deletes the open note afte
   await expect(page.locator("#jobListsModal")).toBeVisible();
   await expect(page.locator("#jobListJobSearch")).toHaveValue("25169 - McKay Mechanical - McKay Office Addition - T&M");
   await expect(page.locator("#jobListJobSearch")).not.toBeEditable();
+  await expect(page.locator(".jgc-employee-job-details")).toHaveCount(0);
   // A saved note's job can't change, so there is no X.
   await expect(page.locator("#jobListJobClear")).toBeHidden();
   await expect(page.locator("#jobListComplete")).toBeVisible();
