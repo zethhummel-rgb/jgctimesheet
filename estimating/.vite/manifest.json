@@ -1,13 +1,13 @@
 {
-  "_es-BbE9hXiX.js": {
-    "file": "assets/es-BbE9hXiX.js",
+  "_es-DeTnLnLo.js": {
+    "file": "assets/es-DeTnLnLo.js",
     "name": "es",
     "imports": [
       "index.html"
     ]
   },
   "index.html": {
-    "file": "assets/index-CG05D3cH.js",
+    "file": "assets/index-DOckjzpo.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
@@ -32,13 +32,13 @@
     ]
   },
   "lib/drawing-pdf.ts": {
-    "file": "assets/drawing-pdf-Bo0JSJJA.js",
+    "file": "assets/drawing-pdf-DfdCzfox.js",
     "name": "drawing-pdf",
     "src": "lib/drawing-pdf.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_es-BbE9hXiX.js"
+      "_es-DeTnLnLo.js"
     ]
   },
   "lib/job-accounting-workbook.ts": {
@@ -48,47 +48,47 @@
     "isDynamicEntry": true
   },
   "lib/job-schedule-pdf.ts": {
-    "file": "assets/job-schedule-pdf-BPkDU1gt.js",
+    "file": "assets/job-schedule-pdf-Y9XcY_v8.js",
     "name": "job-schedule-pdf",
     "src": "lib/job-schedule-pdf.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_es-BbE9hXiX.js"
+      "_es-DeTnLnLo.js"
     ]
   },
   "lib/job-warranty-pdf.ts": {
-    "file": "assets/job-warranty-pdf-Dg1AfUQl.js",
+    "file": "assets/job-warranty-pdf-BHB0lCH2.js",
     "name": "job-warranty-pdf",
     "src": "lib/job-warranty-pdf.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_es-BbE9hXiX.js"
+      "_es-DeTnLnLo.js"
     ]
   },
   "lib/proposal-pdf.ts": {
-    "file": "assets/proposal-pdf-D1KKa9FQ.js",
+    "file": "assets/proposal-pdf-3S0GEFyt.js",
     "name": "proposal-pdf",
     "src": "lib/proposal-pdf.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_es-BbE9hXiX.js"
+      "_es-DeTnLnLo.js"
     ]
   },
   "lib/purchase-order-pdf.ts": {
-    "file": "assets/purchase-order-pdf-CXvnjq_V.js",
+    "file": "assets/purchase-order-pdf-3j0KBTjM.js",
     "name": "purchase-order-pdf",
     "src": "lib/purchase-order-pdf.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_es-BbE9hXiX.js"
+      "_es-DeTnLnLo.js"
     ]
   },
   "lib/quote-backup-pdf.ts": {
-    "file": "assets/quote-backup-pdf-DN3kg522.js",
+    "file": "assets/quote-backup-pdf-D2468UPz.js",
     "name": "quote-backup-pdf",
     "src": "lib/quote-backup-pdf.ts",
     "isDynamicEntry": true,
@@ -96,31 +96,31 @@
       "index.html",
       "lib/purchase-order-pdf.ts",
       "lib/proposal-pdf.ts",
-      "_es-BbE9hXiX.js"
+      "_es-DeTnLnLo.js"
     ]
   },
   "lib/rfi-pdf.ts": {
-    "file": "assets/rfi-pdf-Bk7xM-_o.js",
+    "file": "assets/rfi-pdf-CTtFuw2B.js",
     "name": "rfi-pdf",
     "src": "lib/rfi-pdf.ts",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_es-BbE9hXiX.js"
+      "_es-DeTnLnLo.js"
     ]
   },
   "lib/shop-drawing-transmittal-pdf.ts": {
-    "file": "assets/shop-drawing-transmittal-pdf-DuF3dHb_.js",
+    "file": "assets/shop-drawing-transmittal-pdf-B3fR_Qn2.js",
     "name": "shop-drawing-transmittal-pdf",
     "src": "lib/shop-drawing-transmittal-pdf.ts",
     "isDynamicEntry": true,
     "imports": [
       "lib/drawing-pdf.ts",
-      "_es-BbE9hXiX.js"
+      "_es-DeTnLnLo.js"
     ]
   },
   "lib/shop-drawing-workbook.ts": {
-    "file": "assets/shop-drawing-workbook-D1fCpvzw.js",
+    "file": "assets/shop-drawing-workbook-BFUzCw4C.js",
     "name": "shop-drawing-workbook",
     "src": "lib/shop-drawing-workbook.ts",
     "isDynamicEntry": true,
@@ -130,7 +130,7 @@
     ]
   },
   "node_modules/.pnpm/pdfjs-dist@6.2.108/node_modules/pdfjs-dist/legacy/build/pdf.mjs": {
-    "file": "assets/pdf-CCm5JyeX.js",
+    "file": "assets/pdf-WwRUGpjD.js",
     "name": "pdf",
     "src": "node_modules/.pnpm/pdfjs-dist@6.2.108/node_modules/pdfjs-dist/legacy/build/pdf.mjs",
     "isDynamicEntry": true,
@@ -139,7 +139,7 @@
     ]
   },
   "node_modules/.pnpm/tesseract.js@7.0.0/node_modules/tesseract.js/src/index.js": {
-    "file": "assets/src-DhTeXNUT.js",
+    "file": "assets/src-Iz7-mYGx.js",
     "name": "src",
     "src": "node_modules/.pnpm/tesseract.js@7.0.0/node_modules/tesseract.js/src/index.js",
     "isDynamicEntry": true,
@@ -148,7 +148,7 @@
     ]
   },
   "node_modules/.pnpm/tus-js-client@4.3.1/node_modules/tus-js-client/lib.esm/browser/index.js": {
-    "file": "assets/browser-CQiaxPg8.js",
+    "file": "assets/browser-DZy0fc4v.js",
     "name": "browser",
     "src": "node_modules/.pnpm/tus-js-client@4.3.1/node_modules/tus-js-client/lib.esm/browser/index.js",
     "isDynamicEntry": true,
