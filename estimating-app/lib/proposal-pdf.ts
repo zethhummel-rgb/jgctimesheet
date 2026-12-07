@@ -15,6 +15,48 @@ const greenPanel = rgb(0.94, 0.98, 0.96);
 // Keep pale fills, but give photocopies a visible edge (matching the 1px preview outline).
 const panelBorder = { borderColor: rgb(0.5, 0.5, 0.5), borderWidth: 0.75 };
 
+const quoteWords = /\b(?:quotes?|quoted|quoting|quotations?)\b/gi;
+const proposalTerms: Record<string, string> = {
+  quote: "proposal",
+  quotes: "proposals",
+  quoted: "proposed",
+  quoting: "proposing",
+  quotation: "proposal",
+  quotations: "proposals",
+};
+
+function proposalWord(word: string) {
+  const replacement = proposalTerms[word.toLowerCase()];
+  if (word === word.toUpperCase()) return replacement.toUpperCase();
+  if (word[0] === word[0].toUpperCase()) return replacement[0].toUpperCase() + replacement.slice(1);
+  return replacement;
+}
+
+function proposalWordingRuns(runs: ProposalTextRun[]) {
+  const text = runs.map((run) => run.text).join("");
+  const matches = [...text.matchAll(quoteWords)];
+  if (!matches.length) return runs;
+
+  // Match the visible text so a word split by rich formatting still changes.
+  // The replacement takes the style at the start of that word.
+  let runStart = 0;
+  let replacedThrough = 0;
+  let matchIndex = 0;
+  return runs.flatMap((run) => {
+    const runEnd = runStart + run.text.length;
+    let cursor = Math.max(runStart, replacedThrough);
+    let updated = "";
+    for (let match = matches[matchIndex]; match && match.index < runEnd; match = matches[++matchIndex]) {
+      updated += text.slice(cursor, match.index) + proposalWord(match[0]);
+      cursor = match.index + match[0].length;
+      replacedThrough = cursor;
+    }
+    updated += text.slice(cursor, runEnd);
+    runStart = runEnd;
+    return updated ? [{ ...run, text: updated }] : [];
+  });
+}
+
 function safeName(value: string) {
   return value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").replace(/\s+/g, " ").trim();
 }
@@ -68,11 +110,14 @@ function wrap(text: string, font: PDFFont, size: number, width: number) {
 export async function createProposalPdf(state: AppState, quote: Quote, logoBytes?: Uint8Array | null) {
   const pdf = await PDFDocument.create();
   const changeNotice = quote.documentKind === "Change Notice";
+  const documentWording = (value: string) => changeNotice ? value : value.replace(quoteWords, proposalWord);
+  const wrapWording = (value: string, font: PDFFont, size: number, width: number) =>
+    wrap(documentWording(value), font, size, width);
   const approvedChange = changeNotice && quote.status === "Won" && Boolean(quote.changeOrder);
-  const documentTitle = approvedChange ? "Change Order" : changeNotice ? "Contemplated Change Notice" : quote.customerQuoteType === "Budget Quote" ? "Budget Quote" : "Proposal";
+  const documentTitle = approvedChange ? "Change Order" : changeNotice ? "Contemplated Change Notice" : quote.customerQuoteType === "Budget Quote" ? "Budget Proposal" : "Proposal";
   const documentEyebrow = approvedChange ? "APPROVED CHANGE ORDER" : changeNotice ? "CHANGE PROPOSAL" : "";
   const documentNumber = approvedChange ? quote.changeOrder?.coNumber || quote.number : quote.number;
-  const documentNumberLabel = approvedChange ? "CHANGE ORDER NUMBER" : changeNotice ? "CCN NUMBER" : "QUOTE NUMBER";
+  const documentNumberLabel = approvedChange ? "CHANGE ORDER NUMBER" : changeNotice ? "CCN NUMBER" : "PROPOSAL NUMBER";
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const italic = await pdf.embedFont(StandardFonts.HelveticaOblique);
@@ -93,7 +138,7 @@ export async function createProposalPdf(state: AppState, quote: Quote, logoBytes
     const width = options.width ?? PAGE.width - PAGE.margin * 2;
     const size = options.size ?? 9;
     const font = options.font ?? regular;
-    const wrapped = wrap(value, font, size, width);
+    const wrapped = wrapWording(value, font, size, width);
     ensure(wrapped.length * (size + 3) + (options.gap ?? 7));
     wrapped.forEach((line) => { text(line, x, size, font); y -= size + 3; });
     y -= options.gap ?? 7;
@@ -104,9 +149,10 @@ export async function createProposalPdf(state: AppState, quote: Quote, logoBytes
   const layoutRichRuns = (sourceRuns: ProposalTextRun[], options: { width?: number; size?: number; gap?: number; prefix?: string; forceBold?: boolean } = {}): RichRow[] => {
     const width = options.width ?? PAGE.width - PAGE.margin * 2;
     const baseSize = options.size ?? 9;
+    const documentRuns = changeNotice ? sourceRuns : proposalWordingRuns(sourceRuns);
     const runs: ProposalTextRun[] = [
       ...(options.prefix ? [{ text: options.prefix, style: { bold: options.forceBold ?? false, italic: false, underline: false, size: "normal" as const } }] : []),
-      ...sourceRuns.map((run) => ({ ...run, text: pdfSafeText(run.text), style: { ...run.style, bold: options.forceBold || run.style.bold } })),
+      ...documentRuns.map((run) => ({ ...run, text: pdfSafeText(run.text), style: { ...run.style, bold: options.forceBold || run.style.bold } })),
     ];
     const rows: ProposalTextRun[][] = [[]];
     let rowWidth = 0;
@@ -260,7 +306,7 @@ export async function createProposalPdf(state: AppState, quote: Quote, logoBytes
       { value: quote.proposalAttention || client?.contact ? `Attention: ${quote.proposalAttention || client?.contact}` : "", size: 7.5, font: regular, color: grey },
     ] },
     { label: "PROJECT", strong: quote.project || "Project not named", size: 12, detail: [changeNotice ? `Change: ${quote.changeTitle || "Change not named"}` : "", quote.reference ? `Reference: ${quote.reference}` : ""].filter(Boolean).join("\n") },
-    { label: changeNotice ? approvedChange ? "APPROVED DATE" : "CCN DATE" : "QUOTE DATE", strong: formatDate(approvedChange ? quote.changeOrder?.approvedDate || quote.quoteDate : quote.quoteDate), size: 6.5, detail: approvedChange ? `Approved by ${quote.changeOrder?.approvedBy || "Not recorded"}` : changeNotice && quote.changeRequestedBy ? `Requested by ${quote.changeRequestedBy}` : `Valid until ${formatDate(quote.validUntil)}` },
+    { label: changeNotice ? approvedChange ? "APPROVED DATE" : "CCN DATE" : "PROPOSAL DATE", strong: formatDate(approvedChange ? quote.changeOrder?.approvedDate || quote.quoteDate : quote.quoteDate), size: 6.5, detail: approvedChange ? `Approved by ${quote.changeOrder?.approvedBy || "Not recorded"}` : changeNotice && quote.changeRequestedBy ? `Requested by ${quote.changeRequestedBy}` : `Valid until ${formatDate(quote.validUntil)}` },
   ].map((item, index) => {
     const width = metaWidth * metaColumns[index];
     const details = item.clientDetails ?? [{ value: item.detail, size: 5.8, font: regular, color: grey }];
@@ -289,7 +335,7 @@ export async function createProposalPdf(state: AppState, quote: Quote, logoBytes
   sectionHeader("01", "PROJECT SCOPE", "Scope of Work");
   const scope = customerScopeLines(quote);
   scope.forEach((item, index) => {
-    const itemLines = Math.max(1, wrap(proposalTextPlain(item), regular, 8.2, metaWidth - 46).length);
+    const itemLines = Math.max(1, wrapWording(proposalTextPlain(item), regular, 8.2, metaWidth - 46).length);
     const rowHeight = Math.max(28, itemLines * 10 + 14);
     ensure(rowHeight);
     const rowTop = y;
@@ -392,7 +438,7 @@ export async function createProposalPdf(state: AppState, quote: Quote, logoBytes
   const totals = quoteTotals(quote);
   const optional = quote.lines.filter((item) => item.classification === "Optional" && !item.included);
   if (optional.length) {
-    const optionalHeight = 30 + optional.reduce((sum, item) => sum + Math.max(20, wrap(item.description, regular, 7.5, metaWidth - 125).length * 9 + 7), 0);
+    const optionalHeight = 30 + optional.reduce((sum, item) => sum + Math.max(20, wrapWording(item.description, regular, 7.5, metaWidth - 125).length * 9 + 7), 0);
     ensure(optionalHeight + 12);
     const optionalTop = y;
     page.drawRectangle({ x: PAGE.margin, y: y - optionalHeight, width: metaWidth, height: optionalHeight, color: panel, ...panelBorder });
@@ -400,9 +446,9 @@ export async function createProposalPdf(state: AppState, quote: Quote, logoBytes
     y -= 31;
     optional.forEach((item) => {
       const itemTop = y;
-      wrap(item.description, regular, 7.5, metaWidth - 125).forEach((value, lineIndex) => page.drawText(value, { x: PAGE.margin + 14, y: itemTop - lineIndex * 9, size: 7.5, font: regular, color: dark }));
+      wrapWording(item.description, regular, 7.5, metaWidth - 125).forEach((value, lineIndex) => page.drawText(value, { x: PAGE.margin + 14, y: itemTop - lineIndex * 9, size: 7.5, font: regular, color: dark }));
       rightText(money(lineSellPrice(item, quote.defaultMarkup)), PAGE.width - PAGE.margin - 14, y, 7.5, bold, dark);
-      y -= Math.max(20, wrap(item.description, regular, 7.5, metaWidth - 125).length * 9 + 7);
+      y -= Math.max(20, wrapWording(item.description, regular, 7.5, metaWidth - 125).length * 9 + 7);
     });
     y = Math.min(y, optionalTop - optionalHeight - 12);
   }
@@ -418,8 +464,8 @@ export async function createProposalPdf(state: AppState, quote: Quote, logoBytes
     };
     drawBreakdownHeading();
     costBreakdownRows.forEach((row) => {
-      const labelLines = wrap(row.label, regular, 7.5, metaWidth - 125);
-      const descriptionLines = row.quoteDescription ? wrap(row.quoteDescription, regular, 6.8, metaWidth - 125) : [];
+      const labelLines = wrapWording(row.label, regular, 7.5, metaWidth - 125);
+      const descriptionLines = row.quoteDescription ? wrapWording(row.quoteDescription, regular, 6.8, metaWidth - 125) : [];
       const rowHeight = Math.max(18, labelLines.length * 9 + descriptionLines.length * 9 + 6);
       if (y - Math.min(rowHeight, 100) < PAGE.margin + 30) { newPage(); drawBreakdownHeading(true); }
       rightText(money(row.amount), PAGE.width - PAGE.margin - 14, y, 7.5, bold, dark);
@@ -450,7 +496,7 @@ export async function createProposalPdf(state: AppState, quote: Quote, logoBytes
   y -= lumpSumHeight + 13;
 
   const termsPlain = proposalTextPlain(quote.terms || "");
-  const termsHeight = Math.max(48, 28 + Math.max(1, wrap(termsPlain, regular, 6.6, metaWidth - 28).length) * 8);
+  const termsHeight = Math.max(48, 28 + Math.max(1, wrapWording(termsPlain, regular, 6.6, metaWidth - 28).length) * 8);
   ensure(termsHeight + 12);
   const termsTop = y;
   page.drawRectangle({ x: PAGE.margin, y: y - termsHeight, width: metaWidth, height: termsHeight, color: panel, ...panelBorder });
@@ -524,7 +570,7 @@ export async function createProposalPdf(state: AppState, quote: Quote, logoBytes
   page.drawText("John Gordon Construction Inc.", { x: PAGE.margin, y, size: 5.2, font: bold, color: dark });
   const preparedBy = `Prepared by ${quote.preparedBy || "JGC Estimating"}`;
   page.drawText(preparedBy, { x: (PAGE.width - regular.widthOfTextAtSize(preparedBy, 5.2)) / 2, y, size: 5.2, font: regular, color: grey });
-  rightText(`${changeNotice ? approvedChange ? "CO" : "CCN" : "Quote"} ${documentNumber} · Rev ${quote.revision}`, PAGE.width - PAGE.margin, y, 5.2, regular, grey);
+  rightText(`${changeNotice ? approvedChange ? "CO" : "CCN" : "Proposal"} ${documentNumber} · Rev ${quote.revision}`, PAGE.width - PAGE.margin, y, 5.2, regular, grey);
 
   return pdf.save();
 }
