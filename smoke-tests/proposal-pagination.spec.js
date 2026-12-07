@@ -46,6 +46,38 @@ async function sourcePdf(info, fields, name) {
   expect(document.getForm().getFields()).toHaveLength(3);
   return readPages(bytes);
 }
+for (const customerQuoteType of ['Proposal Quote', 'Budget Quote']) {
+  const expectedTitle = customerQuoteType === 'Budget Quote' ? 'Budget Proposal' : 'Proposal';
+  test(expectedTitle + ' uses proposal wording throughout the PDF', async ({}, info) => {
+    const pages = await sourcePdf(info, {
+      customerQuoteType,
+      number: 'JGC-Q-2026-0001',
+      revision: 2,
+      project: 'Office Renovation',
+      proposalScope: '[b]Quote[/b] covers the following work.',
+      proposalNotes: '[hy]QUO[/hy]TATION details remain valid.',
+      inclusions: 'Work as quoted.',
+      exclusions: 'Supplier quotations are excluded.',
+      terms: 'This quote is valid for 30 days.',
+    }, expectedTitle.toLowerCase().replace(' ', '-') + '-wording');
+
+    const text = pages.map(page => page.text).join(' ').replace(/\s+/g, ' ');
+    expect(pages[0].items.some(item => item.str === expectedTitle)).toBe(true);
+    expect(text).toContain('PROPOSAL NUMBER JGC-Q-2026-0001');
+    expect(text).toContain('PROPOSAL DATE');
+    expect(text).toContain('submit our proposal');
+    expect(text).toContain('Office Renovation');
+    expect(text).toContain('Proposal covers');
+    expect(text).toContain('PROPOSAL details remain valid.');
+    expect(text).toContain('Work as proposed.');
+    expect(text).toContain('Supplier proposals are excluded.');
+    expect(text).toContain('This proposal is valid for 30 days.');
+    expect(text).toContain('Proposal JGC-Q-2026-0001');
+    expect(text).not.toMatch(/\b(?:quotes?|quoted|quoting|quotations?)\b/i);
+    assertBounds(pages);
+  });
+}
+
 test('long inclusion and exclusion columns start on page one and continue without losing entries', async ({}, info) => {
   const pages = await sourcePdf(info, { inclusions: entries('Inc', 120).join('\n'), exclusions: '[b][i][hy]' + entries('Exc', 95).join('\n') + '[/hy][/i][/b]' }, 'two-long-columns');
   expect(pages[0].text).toContain('Inc001'); expect(pages[0].text).toContain('Exc001');
@@ -105,6 +137,9 @@ test('the built Proposal PDF matches the visible scope and uses flowing columns'
   const download = await pending, filename = info.outputPath('built-proposal.pdf'); await download.saveAs(filename);
   const pages = await readPages(fs.readFileSync(filename));
   const scope = pages.map(p => p.text).join(' ').replace(/\s+/g, ' ');
+  expect(scope).toContain('PROPOSAL NUMBER');
+  expect(scope).toContain('PROPOSAL DATE');
+  expect(scope).not.toMatch(/\b(?:quotes?|quoted|quoting|quotations?)\b/i);
   const oldScope = load('estimator-data').createDefaultState().quotes[0].scopeSummary;
   expect(scope).not.toContain(oldScope);
   for (const item of previewItems) expect(scope.split(item.trim().replace(/\s+/g, ' '))).toHaveLength(2);
