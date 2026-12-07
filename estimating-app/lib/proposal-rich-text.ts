@@ -68,6 +68,52 @@ export function proposalTextRuns(value?: string): ProposalTextRun[] {
   return runs.length ? runs : [{ text: "", style }];
 }
 
+const quoteWords = /\b(?:quotes?|quoted|quoting|quotations?)\b/gi;
+const proposalTerms: Record<string, string> = {
+  quote: "proposal",
+  quotes: "proposals",
+  quoted: "proposed",
+  quoting: "proposing",
+  quotation: "proposal",
+  quotations: "proposals",
+};
+
+function proposalWord(word: string) {
+  const replacement = proposalTerms[word.toLowerCase()];
+  if (word === word.toUpperCase()) return replacement.toUpperCase();
+  if (word[0] === word[0].toUpperCase()) return replacement[0].toUpperCase() + replacement.slice(1);
+  return replacement;
+}
+
+export function proposalWording(value: string) {
+  return value.replace(quoteWords, proposalWord);
+}
+
+export function proposalWordingRuns(runs: ProposalTextRun[]) {
+  const text = runs.map((run) => run.text).join("");
+  const matches = [...text.matchAll(quoteWords)];
+  if (!matches.length) return runs;
+
+  // Match the visible text so a word split by rich formatting still changes.
+  // The replacement takes the style at the start of that word.
+  let runStart = 0;
+  let replacedThrough = 0;
+  let matchIndex = 0;
+  return runs.flatMap((run) => {
+    const runEnd = runStart + run.text.length;
+    let cursor = Math.max(runStart, replacedThrough);
+    let updated = "";
+    for (let match = matches[matchIndex]; match && match.index < runEnd; match = matches[++matchIndex]) {
+      updated += text.slice(cursor, match.index) + proposalWord(match[0]);
+      cursor = match.index + match[0].length;
+      replacedThrough = cursor;
+    }
+    updated += text.slice(cursor, runEnd);
+    runStart = runEnd;
+    return updated ? [{ ...run, text: updated }] : [];
+  });
+}
+
 function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -84,8 +130,9 @@ function proposalRunsHtml(runs: ProposalTextRun[]) {
   }).join("");
 }
 
-export function proposalTextHtml(value?: string) {
-  return proposalRunsHtml(proposalTextRuns(value));
+export function proposalTextHtml(value?: string, useProposalWording = false) {
+  const runs = proposalTextRuns(value);
+  return proposalRunsHtml(useProposalWording ? proposalWordingRuns(runs) : runs);
 }
 
 export function proposalTextRunLines(value?: string) {
@@ -100,8 +147,8 @@ export function proposalTextRunLines(value?: string) {
   return lines.filter((line) => line.some((run) => run.text.trim().length > 0));
 }
 
-export function proposalTextHtmlLines(value?: string) {
-  return proposalTextRunLines(value).map(proposalRunsHtml);
+export function proposalTextHtmlLines(value?: string, useProposalWording = false) {
+  return proposalTextRunLines(value).map((runs) => proposalRunsHtml(useProposalWording ? proposalWordingRuns(runs) : runs));
 }
 
 export function proposalTextPlain(value?: string) {

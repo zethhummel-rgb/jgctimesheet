@@ -42,6 +42,42 @@ async function downloadPdf(page, button, file) {
   return pdfItems(file);
 }
 
+for (const [customerQuoteType, title] of [['Proposal Quote', 'Proposal'], ['Budget Quote', 'Budget Proposal']]) {
+  test('customer preview uses ' + title + ' wording and preserves formatting', async ({ page }, testInfo) => {
+    const state = quoteState('Gate operator as quoted.');
+    state.settings.proposalIntro = 'We are pleased to submit our quotation.';
+    const quote = state.quotes[0];
+    Object.assign(quote, {
+      customerQuoteType,
+      preparedBy: 'Test Estimator',
+      proposalScope: '[b]Quote[/b] covers the gate operator.',
+      proposalNotes: '[hy]QUO[/hy]TATION details remain valid.',
+      inclusions: 'Work as quoted.',
+      exclusions: 'Supplier quotations are excluded.',
+      terms: 'This quote is valid for 30 days.',
+      proposalBreakdownDescriptionLineIds: ['vendor-line'],
+    });
+
+    await openQuote(page, state);
+    await page.getByRole('tab', { name: /Proposal/ }).click();
+    const preview = page.locator('.proposal-paper');
+    await expect(preview.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    await expect(preview.getByText('PROPOSAL NUMBER', { exact: true })).toBeVisible();
+    await expect(preview.getByText('Proposal date', { exact: true })).toBeVisible();
+    await expect(preview.locator('.proposal-footer')).toContainText('Proposal ' + quote.number);
+    await expect(preview.locator('.document-client')).toContainText('Quoted Contract Client');
+    await expect(preview.locator('.hybrid-intro')).toContainText('We are pleased to submit our proposal.');
+    await expect(preview.locator('.hybrid-scope-list strong')).toHaveText('Proposal');
+    await expect(preview.locator('.hybrid-notes-list mark')).toHaveText('PROPOSAL');
+    await expect(preview.locator('.hybrid-clarifications')).toContainText('Work as proposed.');
+    await expect(preview.locator('.hybrid-clarifications')).toContainText('Supplier proposals are excluded.');
+    await expect(preview.locator('.proposal-cost-breakdown')).toContainText('Gate operator as proposed.');
+    await expect(preview.locator('.hybrid-legal')).toContainText('This proposal is valid for 30 days.');
+    await expect(preview).not.toContainText(/\b(?:quotes?|quotations?)\b/i);
+    await preview.locator('.hybrid-titlebar').screenshot({ path: testInfo.outputPath('proposal-title.png') });
+  });
+}
+
 test('description is opt-in on the customer breakdown, persists, and appears in the PDF', async ({ page }, testInfo) => {
   test.setTimeout(45000);
   const description = 'Remove existing operator and install a new controlled access system.';

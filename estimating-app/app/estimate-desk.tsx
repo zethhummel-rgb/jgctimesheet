@@ -34,6 +34,7 @@ import {
   proposalTextHtmlLines,
   proposalTextLines,
   proposalTextPlain,
+  proposalWording,
   type ProposalFormatCommand,
 } from "../lib/proposal-rich-text";
 import {
@@ -730,14 +731,14 @@ function ProposalRichEditor({ value, disabled, onChange, label, placeholder, row
   );
 }
 
-function ProposalRichText({ value }: { value?: string }) {
-  return <span className="proposal-rich-output" dangerouslySetInnerHTML={{ __html: proposalTextHtml(value) }} />;
+function ProposalRichText({ value, useProposalWording }: { value?: string; useProposalWording: boolean }) {
+  return <span className="proposal-rich-output" dangerouslySetInnerHTML={{ __html: proposalTextHtml(value, useProposalWording) }} />;
 }
 
-function ProposalClarificationLines({ value }: { value?: string }) {
+function ProposalClarificationLines({ value, useProposalWording }: { value?: string; useProposalWording: boolean }) {
   return (
     <div className="proposal-clarification-lines">
-      {proposalTextHtmlLines(value).map((html, index) => (
+      {proposalTextHtmlLines(value, useProposalWording).map((html, index) => (
         <p className="proposal-clarification-line" key={index} dangerouslySetInnerHTML={{ __html: html }} />
       ))}
     </div>
@@ -4906,10 +4907,10 @@ function QuoteProposal({ state, quote, quoteNumberConfirmed }: { state: AppState
   const totals = quoteTotals(quote);
   const changeNotice = isChangeNotice(quote);
   const approvedChange = changeNotice && quote.status === "Won" && Boolean(quote.changeOrder);
-  const documentTitle = approvedChange ? "Change Order" : changeNotice ? "Contemplated Change Notice" : quote.customerQuoteType === "Budget Quote" ? "Budget Quote" : "Proposal";
+  const documentTitle = approvedChange ? "Change Order" : changeNotice ? "Contemplated Change Notice" : quote.customerQuoteType === "Budget Quote" ? "Budget Proposal" : "Proposal";
   const documentEyebrow = approvedChange ? "APPROVED CHANGE ORDER" : changeNotice ? "CHANGE PROPOSAL" : "";
   const documentNumber = approvedChange ? quote.changeOrder?.coNumber || quote.number : quote.number;
-  const documentNumberLabel = approvedChange ? "CHANGE ORDER NUMBER" : changeNotice ? "CCN NUMBER" : "QUOTE NUMBER";
+  const documentNumberLabel = approvedChange ? "CHANGE ORDER NUMBER" : changeNotice ? "CCN NUMBER" : "PROPOSAL NUMBER";
   const customerDocumentSubtotal = approvedChange ? quote.changeOrder?.approvedAmount ?? totals.subtotal : totals.subtotal;
   const client = state.clients.find((item) => item.id === quote.clientId);
   const projectAddress = quote.address?.trim() || client?.sites.find((site) => site.label.trim().toLocaleLowerCase() === quote.site.trim().toLocaleLowerCase())?.address?.trim() || "";
@@ -4921,6 +4922,8 @@ function QuoteProposal({ state, quote, quoteNumberConfirmed }: { state: AppState
   const sections = sectionSummaries(quote);
   const taxExtra = true;
   const costBreakdownRows = proposalCostBreakdownRows(state, quote);
+  const documentWording = (value: string) => changeNotice ? value : proposalWording(value);
+  const introduction = changeNotice ? approvedChange ? "This Change Order confirms the approved adjustment to the work and contract value described below." : "We are pleased to submit our price for the contemplated change described below. This work is separate from the original contract until approved in writing." : documentWording(state.settings.proposalIntro);
   const company = {
     phone: state.settings.companyPhone ?? "(613) 932-1293",
     fax: state.settings.companyFax ?? "(613) 937-3656",
@@ -4933,7 +4936,7 @@ function QuoteProposal({ state, quote, quoteNumberConfirmed }: { state: AppState
     <section className="proposal-section optional-proposal">
       <div className="proposal-section-title"><span>{style === "jgc-classic" ? "03" : "02"}</span><h3>Optional work</h3></div>
       <p className="section-note">Available if requested and not included in the base proposal price.</p>
-      <table className="proposal-table"><tbody>{optional.map((line) => <tr key={line.id}><td data-label="Optional work"><strong>{line.description}</strong>{line.customerNote && <small>{line.customerNote}</small>}</td><td data-label="Amount">{money(lineSellPrice(line, quote.defaultMarkup))}</td></tr>)}</tbody></table>
+      <table className="proposal-table"><tbody>{optional.map((line) => <tr key={line.id}><td data-label="Optional work"><strong>{documentWording(line.description)}</strong>{line.customerNote && <small>{documentWording(line.customerNote)}</small>}</td><td data-label="Amount">{money(lineSellPrice(line, quote.defaultMarkup))}</td></tr>)}</tbody></table>
     </section>
   );
   return (
@@ -4961,9 +4964,9 @@ function QuoteProposal({ state, quote, quoteNumberConfirmed }: { state: AppState
             <section className={`hybrid-meta ${projectAddress ? "has-address" : ""}`}>
               <div className="document-client"><span>Prepared for</span><strong>{client?.name || "Client not selected"}</strong>{quote.site?.trim() && <p className="document-site">{quote.site.trim()}</p>}{projectAddress && <p className="document-address">{projectAddress}</p>}{(quote.proposalAttention || client?.contact) && <p>Attention: {quote.proposalAttention || client?.contact}</p>}</div>
               <div className="document-project"><span>Project</span><strong>{quote.project || "Project not named"}</strong>{changeNotice && <p>Change: {quote.changeTitle || "Change not named"}</p>}{quote.reference && <p>Reference: {quote.reference}</p>}</div>
-              <div className="document-date"><span>{changeNotice ? approvedChange ? "Approved date" : "CCN date" : "Quote date"}</span><strong>{shortDate(approvedChange ? quote.changeOrder?.approvedDate || quote.quoteDate : quote.quoteDate)}</strong>{!approvedChange && <p>Valid until {shortDate(quote.validUntil)}</p>}{changeNotice && quote.changeRequestedBy && <p>Requested by {quote.changeRequestedBy}</p>}</div>
+              <div className="document-date"><span>{changeNotice ? approvedChange ? "Approved date" : "CCN date" : "Proposal date"}</span><strong>{shortDate(approvedChange ? quote.changeOrder?.approvedDate || quote.quoteDate : quote.quoteDate)}</strong>{!approvedChange && <p>Valid until {shortDate(quote.validUntil)}</p>}{changeNotice && quote.changeRequestedBy && <p>Requested by {quote.changeRequestedBy}</p>}</div>
             </section>
-            <section className="hybrid-intro"><p>{changeNotice ? approvedChange ? "This Change Order confirms the approved adjustment to the work and contract value described below." : "We are pleased to submit our price for the contemplated change described below. This work is separate from the original contract until approved in writing." : state.settings.proposalIntro}</p></section>
+            <section className="hybrid-intro"><p>{introduction}</p></section>
           </>
         ) : (
           <>
@@ -4977,9 +4980,9 @@ function QuoteProposal({ state, quote, quoteNumberConfirmed }: { state: AppState
             <section className={`hybrid-meta ${projectAddress ? "has-address" : ""}`}>
               <div className="document-client"><span>Prepared for</span><strong>{client?.name || "Client not selected"}</strong>{quote.site?.trim() && <p className="document-site">{quote.site.trim()}</p>}{projectAddress && <p className="document-address">{projectAddress}</p>}{(quote.proposalAttention || client?.contact) && <p>Attention: {quote.proposalAttention || client?.contact}</p>}</div>
               <div className="document-project"><span>Project</span><strong>{quote.project || "Project not named"}</strong>{changeNotice && <p>Change: {quote.changeTitle || "Change not named"}</p>}{quote.reference && <p>Reference: {quote.reference}</p>}</div>
-              <div className="document-date"><span>{changeNotice ? approvedChange ? "Approved date" : "CCN date" : "Quote date"}</span><strong>{shortDate(approvedChange ? quote.changeOrder?.approvedDate || quote.quoteDate : quote.quoteDate)}</strong>{!approvedChange && <p>Valid until {shortDate(quote.validUntil)}</p>}{changeNotice && quote.changeRequestedBy && <p>Requested by {quote.changeRequestedBy}</p>}</div>
+              <div className="document-date"><span>{changeNotice ? approvedChange ? "Approved date" : "CCN date" : "Proposal date"}</span><strong>{shortDate(approvedChange ? quote.changeOrder?.approvedDate || quote.quoteDate : quote.quoteDate)}</strong>{!approvedChange && <p>Valid until {shortDate(quote.validUntil)}</p>}{changeNotice && quote.changeRequestedBy && <p>Requested by {quote.changeRequestedBy}</p>}</div>
             </section>
-            <section className="classic-intro"><p>{changeNotice ? approvedChange ? "This Change Order confirms the approved adjustment to the work and contract value described below." : "We are pleased to submit our price for the contemplated change described below. This work is separate from the original contract until approved in writing." : state.settings.proposalIntro}</p></section>
+            <section className="classic-intro"><p>{introduction}</p></section>
           </>
         )}
 
@@ -4987,15 +4990,15 @@ function QuoteProposal({ state, quote, quoteNumberConfirmed }: { state: AppState
           <>
             <section className="hybrid-document-section">
               <header><span>01</span><div><small>PROJECT SCOPE</small><h2>Scope of Work</h2></div></header>
-              <ol className="hybrid-scope-list">{scope.map((item, index) => <li key={index}><ProposalRichText value={item} /></li>)}</ol>
+              <ol className="hybrid-scope-list">{scope.map((item, index) => <li key={index}><ProposalRichText useProposalWording={!changeNotice} value={item} /></li>)}</ol>
             </section>
             <section className="hybrid-document-section hybrid-notes-section">
               <header><span>02</span><div><small>ASSUMPTIONS & CLARIFICATIONS</small><h2>Notes</h2></div></header>
-              {notes.length > 0 ? <ul className="hybrid-notes-list">{notes.map((item, index) => <li key={index}><ProposalRichText value={item} /></li>)}</ul> : <p className="hybrid-empty-note">No additional project notes recorded.</p>}
-              {(quote.inclusions || quote.exclusions) && <div className="hybrid-clarifications">{quote.inclusions && <div><span>Included</span><ProposalClarificationLines value={quote.inclusions} /></div>}{quote.exclusions && <div><span>Excluded</span><ProposalClarificationLines value={quote.exclusions} /></div>}</div>}
+              {notes.length > 0 ? <ul className="hybrid-notes-list">{notes.map((item, index) => <li key={index}><ProposalRichText useProposalWording={!changeNotice} value={item} /></li>)}</ul> : <p className="hybrid-empty-note">No additional project notes recorded.</p>}
+              {(quote.inclusions || quote.exclusions) && <div className="hybrid-clarifications">{quote.inclusions && <div><span>Included</span><ProposalClarificationLines useProposalWording={!changeNotice} value={quote.inclusions} /></div>}{quote.exclusions && <div><span>Excluded</span><ProposalClarificationLines useProposalWording={!changeNotice} value={quote.exclusions} /></div>}</div>}
             </section>
             {sharedOptional}
-            {quote.proposalShowCostBreakdown && <section className="proposal-cost-breakdown"><h2>Cost Breakdown</h2>{costBreakdownRows.length ? costBreakdownRows.map((row) => <div key={row.key}><span>{row.label}{row.quoteDescription && <small className="proposal-quote-description">{row.quoteDescription}</small>}</span><strong>{money(row.amount)}</strong></div>) : <p>No cost breakdown lines selected.</p>}<footer><span>{changeNotice ? "Change total" : "Proposal total"}</span><strong>{money(customerDocumentSubtotal)}</strong></footer></section>}
+            {quote.proposalShowCostBreakdown && <section className="proposal-cost-breakdown"><h2>Cost Breakdown</h2>{costBreakdownRows.length ? costBreakdownRows.map((row) => <div key={row.key}><span>{documentWording(row.label)}{row.quoteDescription && <small className="proposal-quote-description">{documentWording(row.quoteDescription)}</small>}</span><strong>{money(row.amount)}</strong></div>) : <p>No cost breakdown lines selected.</p>}<footer><span>{changeNotice ? "Change total" : "Proposal total"}</span><strong>{money(customerDocumentSubtotal)}</strong></footer></section>}
             <section className="hybrid-lump-sum">
               <div><span>{changeNotice ? approvedChange ? "APPROVED CHANGE ORDER" : "LUMP SUM CHANGE PROPOSAL" : "LUMP SUM PROPOSAL"}</span><p>{changeNotice ? "Complete the changed Scope of Work above in a good and workmanlike manner." : "Complete the Scope of Work above in a good and workmanlike manner."}</p><small>{dollarsInWords(customerDocumentSubtotal)} Dollars</small></div>
               <div><strong>{money(customerDocumentSubtotal)}</strong><span>HST Extra</span></div>
@@ -5005,24 +5008,24 @@ function QuoteProposal({ state, quote, quoteNumberConfirmed }: { state: AppState
 
         {style === "section-summary" && (
           <>
-            <section className="proposal-section"><div className="proposal-section-title"><span>01</span><h3>Scope and pricing by section</h3></div><table className="proposal-table section-summary-table"><thead><tr><th>Section / phase</th><th>Amount</th></tr></thead><tbody>{sections.map((section) => <tr key={section.section}><td data-label="Section / phase"><strong>{section.section}</strong><small>{section.descriptions.join(" · ")}</small></td><td data-label="Amount">{money(section.total)}</td></tr>)}</tbody></table></section>
+            <section className="proposal-section"><div className="proposal-section-title"><span>01</span><h3>Scope and pricing by section</h3></div><table className="proposal-table section-summary-table"><thead><tr><th>Section / phase</th><th>Amount</th></tr></thead><tbody>{sections.map((section) => <tr key={section.section}><td data-label="Section / phase"><strong>{section.section}</strong><small>{documentWording(section.descriptions.join(" · "))}</small></td><td data-label="Amount">{money(section.total)}</td></tr>)}</tbody></table></section>
             {sharedOptional}
           </>
         )}
 
         {style === "detailed" && (
           <>
-            <section className="proposal-section"><div className="proposal-section-title"><span>01</span><h3>Scope and pricing</h3></div><table className="proposal-table"><thead><tr><th>Description</th><th>Qty</th><th>Unit</th><th>Amount</th></tr></thead><tbody>{required.map((line) => <tr key={line.id}><td data-label="Description"><strong>{line.description}</strong>{line.classification === "Allowance" && <span className="proposal-tag">Allowance</span>}{line.classification === "Optional" && <span className="proposal-tag selected">Selected option</span>}{line.customerNote && <small>{line.customerNote}</small>}</td><td data-label="Qty">{numberFormatter.format(line.quantity)}</td><td data-label="Unit">{line.unit}</td><td data-label="Amount">{money(lineSellPrice(line, quote.defaultMarkup))}</td></tr>)}</tbody></table></section>
+            <section className="proposal-section"><div className="proposal-section-title"><span>01</span><h3>Scope and pricing</h3></div><table className="proposal-table"><thead><tr><th>Description</th><th>Qty</th><th>Unit</th><th>Amount</th></tr></thead><tbody>{required.map((line) => <tr key={line.id}><td data-label="Description"><strong>{documentWording(line.description)}</strong>{line.classification === "Allowance" && <span className="proposal-tag">Allowance</span>}{line.classification === "Optional" && <span className="proposal-tag selected">Selected option</span>}{line.customerNote && <small>{documentWording(line.customerNote)}</small>}</td><td data-label="Qty">{numberFormatter.format(line.quantity)}</td><td data-label="Unit">{line.unit}</td><td data-label="Amount">{money(lineSellPrice(line, quote.defaultMarkup))}</td></tr>)}</tbody></table></section>
             {sharedOptional}
           </>
         )}
 
-        {style !== "jgc-classic" && <section className="proposal-bottom-grid"><div className="proposal-terms"><h3>Inclusions</h3><ProposalClarificationLines value={quote.inclusions || "As specifically listed above."} /><h3>Exclusions</h3><ProposalClarificationLines value={quote.exclusions || "No exclusions recorded."} /><h3>Terms</h3><p><ProposalRichText value={quote.terms} /></p></div><ProposalTotals quote={quote} totals={totals} taxExtra={taxExtra} /></section>}
+        {style !== "jgc-classic" && <section className="proposal-bottom-grid"><div className="proposal-terms"><h3>Inclusions</h3><ProposalClarificationLines useProposalWording={!changeNotice} value={quote.inclusions || "As specifically listed above."} /><h3>Exclusions</h3><ProposalClarificationLines useProposalWording={!changeNotice} value={quote.exclusions || "No exclusions recorded."} /><h3>Terms</h3><p><ProposalRichText useProposalWording={!changeNotice} value={quote.terms} /></p></div><ProposalTotals quote={quote} totals={totals} taxExtra={taxExtra} /></section>}
         {style === "jgc-classic" && !taxExtra && <ProposalTotals quote={quote} totals={totals} taxExtra={false} />}
-        <section className={`classic-legal ${style === "jgc-classic" ? "hybrid-legal" : ""}`}><h3>Terms</h3><p><ProposalRichText value={quote.terms} /></p><p><strong>HST Extra</strong></p></section>
+        <section className={`classic-legal ${style === "jgc-classic" ? "hybrid-legal" : ""}`}><h3>Terms</h3><p><ProposalRichText useProposalWording={!changeNotice} value={quote.terms} /></p><p><strong>HST Extra</strong></p></section>
         <section className={`proposal-signoff ${style === "jgc-classic" ? "hybrid-signoff" : ""}`}><div /><div><span>Respectfully submitted,</span><strong>{company.signatory}</strong><small>John Gordon Construction</small></div></section>
         <section className={`classic-acceptance ${style === "jgc-classic" ? "hybrid-acceptance" : ""}`}><h2>{approvedChange ? "APPROVAL RECORD" : "ACCEPTANCE"}</h2><p>{changeNotice ? approvedChange ? `Approved by ${quote.changeOrder?.approvedBy || "the customer"} on ${shortDate(quote.changeOrder?.approvedDate || quote.quoteDate)}${quote.changeOrder?.customerReference ? ` under reference ${quote.changeOrder.customerReference}` : ""}.` : "By signing below, the undersigned authorizes John Gordon Construction Inc. to proceed with this change and agrees that the amount stated will be added to or deducted from the contract according to the terms herein." : "You are hereby authorized to furnish all materials and labour to complete the work mentioned in the above proposal. The undersigned agrees to pay the amount stated in this proposal according to the terms herein."}</p>{!approvedChange && <div><span>Signature</span><span>Print name</span><span>Date</span></div>}</section>
-        <footer className="proposal-footer"><strong>John Gordon Construction Inc.</strong><span>Prepared by {quote.preparedBy || "JGC Estimating"}</span><span>{changeNotice ? `${approvedChange ? "CO" : "CCN"} ${documentNumber}` : `Quote ${quote.number}`} · Rev {quote.revision}</span></footer>
+        <footer className="proposal-footer"><strong>John Gordon Construction Inc.</strong><span>Prepared by {quote.preparedBy || "JGC Estimating"}</span><span>{changeNotice ? `${approvedChange ? "CO" : "CCN"} ${documentNumber}` : `Proposal ${quote.number}`} · Rev {quote.revision}</span></footer>
       </article>
     </div>
   );

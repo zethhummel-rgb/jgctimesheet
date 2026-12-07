@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import type { AppState, Quote } from "./estimator-data";
 import { customerScopeLines, lineSellPrice, proposalSignatoryName, quoteTotals } from "./estimator-data";
 import { proposalCostBreakdownRows } from "./proposal-cost-breakdown";
-import { proposalTextLines, proposalTextPlain, proposalTextRunLines, proposalTextRuns, type ProposalTextRun } from "./proposal-rich-text";
+import { proposalTextLines, proposalTextPlain, proposalTextRunLines, proposalTextRuns, proposalWording, proposalWordingRuns, type ProposalTextRun } from "./proposal-rich-text";
 
 const PAGE = { width: 612, height: 792, margin: 30 };
 const green = rgb(0.07, 0.43, 0.28);
@@ -14,48 +14,6 @@ const bluePanel = rgb(0.955, 0.975, 0.985);
 const greenPanel = rgb(0.94, 0.98, 0.96);
 // Keep pale fills, but give photocopies a visible edge (matching the 1px preview outline).
 const panelBorder = { borderColor: rgb(0.5, 0.5, 0.5), borderWidth: 0.75 };
-
-const quoteWords = /\b(?:quotes?|quoted|quoting|quotations?)\b/gi;
-const proposalTerms: Record<string, string> = {
-  quote: "proposal",
-  quotes: "proposals",
-  quoted: "proposed",
-  quoting: "proposing",
-  quotation: "proposal",
-  quotations: "proposals",
-};
-
-function proposalWord(word: string) {
-  const replacement = proposalTerms[word.toLowerCase()];
-  if (word === word.toUpperCase()) return replacement.toUpperCase();
-  if (word[0] === word[0].toUpperCase()) return replacement[0].toUpperCase() + replacement.slice(1);
-  return replacement;
-}
-
-function proposalWordingRuns(runs: ProposalTextRun[]) {
-  const text = runs.map((run) => run.text).join("");
-  const matches = [...text.matchAll(quoteWords)];
-  if (!matches.length) return runs;
-
-  // Match the visible text so a word split by rich formatting still changes.
-  // The replacement takes the style at the start of that word.
-  let runStart = 0;
-  let replacedThrough = 0;
-  let matchIndex = 0;
-  return runs.flatMap((run) => {
-    const runEnd = runStart + run.text.length;
-    let cursor = Math.max(runStart, replacedThrough);
-    let updated = "";
-    for (let match = matches[matchIndex]; match && match.index < runEnd; match = matches[++matchIndex]) {
-      updated += text.slice(cursor, match.index) + proposalWord(match[0]);
-      cursor = match.index + match[0].length;
-      replacedThrough = cursor;
-    }
-    updated += text.slice(cursor, runEnd);
-    runStart = runEnd;
-    return updated ? [{ ...run, text: updated }] : [];
-  });
-}
 
 function safeName(value: string) {
   return value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").replace(/\s+/g, " ").trim();
@@ -110,7 +68,7 @@ function wrap(text: string, font: PDFFont, size: number, width: number) {
 export async function createProposalPdf(state: AppState, quote: Quote, logoBytes?: Uint8Array | null) {
   const pdf = await PDFDocument.create();
   const changeNotice = quote.documentKind === "Change Notice";
-  const documentWording = (value: string) => changeNotice ? value : value.replace(quoteWords, proposalWord);
+  const documentWording = (value: string) => changeNotice ? value : proposalWording(value);
   const wrapWording = (value: string, font: PDFFont, size: number, width: number) =>
     wrap(documentWording(value), font, size, width);
   const approvedChange = changeNotice && quote.status === "Won" && Boolean(quote.changeOrder);
