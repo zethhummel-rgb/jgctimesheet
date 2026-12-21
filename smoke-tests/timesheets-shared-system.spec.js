@@ -275,16 +275,22 @@ for (const width of [390, 1366]) {
       { id: "closed-gates", job_number: "99003", job_name: "Previous Gate Repair", active: false }
     ]);
     const weekId = "00000000-0000-4000-8000-000000000996";
+    const originalEntry = {
+      entryType: "work", weekStartValue: "2026-12-13", weekEnd: "Dec 19, 2026",
+      jobName: "Previous Gate Repair", jobNumber: "99003"
+    };
     let week = {
       id: weekId,
       worker_name: "timesheets style test",
       week_label: "Dec 13, 2026 to Dec 19, 2026",
       submitted_at: "2026-12-20T13:00:00.000Z",
-      total_hours: 8,
-      entries: [{
-        day: "Monday", entryType: "work", weekStartValue: "2026-12-13", weekEnd: "Dec 19, 2026",
-        jobName: "Previous Gate Repair", jobNumber: "99003", timeIn: "07:15", timeOut: "15:45", tookLunch: true, hours: "8.00"
-      }]
+      total_hours: 13,
+      entries: [
+        { ...originalEntry, day: "Thursday", timeIn: "13:00", timeOut: "15:00", hours: "2.00" },
+        { ...originalEntry, id: "saved-monday", day: "Monday", timeIn: "07:15", timeOut: "15:45", tookLunch: true, hours: "8.00" },
+        { ...originalEntry, day: "Thursday", timeIn: "07:00", timeOut: "09:00", hours: "2.00" },
+        { ...originalEntry, day_of_week: "Sunday", time_in: "08:00", time_out: "09:00", hours: "1.00" }
+      ]
     };
     const updates = [];
     await page.route(supabaseOrigin + "/rest/v1/previous_timesheet_weeks**", async (route) => {
@@ -298,14 +304,23 @@ for (const width of [390, 1366]) {
       await route.fulfill({ json: [week] });
     });
 
-    async function openEditor() {
+    async function openSubmittedWeek(action) {
       await page.goto("/admin.html?tab=timesheets", { waitUntil: "domcontentloaded" });
       await page.locator("#timesheetWorkerFilter").fill("timesheets style test");
-      await page.locator("#timesheetsList").getByRole("button", { name: "Edit", exact: true }).click();
+      await page.locator("#timesheetsList").getByRole("button", { name: action, exact: true }).click();
     }
 
-    await openEditor();
+    await openSubmittedWeek("View Hours");
+    const viewedRows = page.locator("#timesheetViewPanel tbody tr");
+    await expect(viewedRows.locator("td:nth-child(2)")).toHaveText(["Monday", "Thursday", "Thursday", "Sunday"]);
+    await expect(viewedRows.locator("td:nth-child(6)")).toHaveText(["07:15 - 15:45", "07:00 - 09:00", "13:00 - 15:00", "08:00 - 09:00"]);
+
+    await openSubmittedWeek("Edit");
     const rows = page.locator("#adminTimesheetEditRows tr");
+    expect(await rows.locator('[data-field="day"]').evaluateAll(selects => selects.map(select => select.value)))
+      .toEqual(["Monday", "Thursday", "Thursday", "Sunday"]);
+    await expect(rows.nth(1).getByLabel("Time in")).toHaveValue("07:00");
+    await expect(rows.nth(2).getByLabel("Time in")).toHaveValue("13:00");
     const existing = rows.first();
     await expect(existing.getByLabel("Time in")).toHaveValue("07:15");
     await expect(existing.getByLabel("Job number")).toHaveValue("99003");
@@ -322,7 +337,7 @@ for (const width of [390, 1366]) {
     await expect(picker).toBeHidden();
 
     await page.getByRole("button", { name: "Add Entry", exact: true }).click();
-    await expect(rows).toHaveCount(2);
+    await expect(rows).toHaveCount(5);
     const added = rows.last();
     await added.locator('[data-field="day"]').selectOption("Tuesday");
     await added.getByRole("button", { name: "Pick job" }).click();
@@ -347,15 +362,20 @@ for (const width of [390, 1366]) {
     expect(updates).toHaveLength(1);
     expect(updates[0]).toMatchObject({
       id: "eq." + weekId,
-      total_hours: 16.25,
+      total_hours: 21.25,
       entries: [
-        { day: "Monday", jobName: "Previous Gate Repair", jobNumber: "99003", timeIn: "07:15", timeOut: "16:15", hours: "8.50" },
+        { day: "Thursday", timeIn: "13:00", hours: "2.00" },
+        { id: "saved-monday", day: "Monday", jobName: "Previous Gate Repair", jobNumber: "99003", timeIn: "07:15", timeOut: "16:15", hours: "8.50" },
+        { day: "Thursday", timeIn: "07:00", hours: "2.00" },
+        { day: "Sunday", timeIn: "08:00", hours: "1.00" },
         { day: "Tuesday", jobName: "Gate Repair", jobNumber: "99002", timeIn: "07:15", timeOut: "15:30", tookLunch: true, hours: "7.75" }
       ]
     });
 
-    await openEditor();
-    await expect(rows.last().getByLabel("Job number")).toHaveValue("99002");
-    await expect(rows.last().getByLabel("Hours")).toHaveValue("7.75");
+    await openSubmittedWeek("Edit");
+    expect(await rows.locator('[data-field="day"]').evaluateAll(selects => selects.map(select => select.value)))
+      .toEqual(["Monday", "Tuesday", "Thursday", "Thursday", "Sunday"]);
+    await expect(rows.nth(1).getByLabel("Job number")).toHaveValue("99002");
+    await expect(rows.nth(1).getByLabel("Hours")).toHaveValue("7.75");
   });
 }
