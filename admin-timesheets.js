@@ -2101,19 +2101,6 @@ function normalizeAdminTimesheetEntry(entry, week) {
     };
 }
 
-function getAdminTimeOptions(selectedValue) {
-    let options = '<option value="">Select</option>';
-
-    for (let hour = 0; hour < 24; hour++) {
-        for (let minute of [0, 30]) {
-            const value = String(hour).padStart(2, "0") + ":" + String(minute).padStart(2, "0");
-            options += '<option value="' + value + '"' + (value === selectedValue ? " selected" : "") + ">" + value + "</option>";
-        }
-    }
-
-    return options;
-}
-
 function editSubmittedTimesheet(id) {
     const week = timesheets.find((item) => item.id === id);
 
@@ -2240,8 +2227,103 @@ function renderTimesheetEditPanel(week) {
             <button type="button" class="secondary" onclick="cancelSubmittedTimesheetEdit()">Cancel</button>
         </div>
         <div id="timesheetEditStatus" class="small timesheet-admin-status"></div>
+        <dialog class="timesheet-job-picker" id="adminTimesheetJobPicker" aria-labelledby="adminTimesheetJobPickerTitle">
+            <header class="timesheet-job-picker__header">
+                <h3 id="adminTimesheetJobPickerTitle">Choose a job</h3>
+                <button type="button" class="secondary" data-close-timesheet-job-picker>Close</button>
+            </header>
+            <label for="adminTimesheetJobSearch">Search jobs</label>
+            <input id="adminTimesheetJobSearch" type="search" autocomplete="off" placeholder="Job number, name or client">
+            <label class="timesheet-job-picker__filter">
+                <input id="adminTimesheetIncludeInactiveJobs" type="checkbox"> Include inactive jobs
+            </label>
+            <div class="jgc-job-dropdown timesheet-job-picker__options" id="adminTimesheetJobOptions" role="listbox" aria-label="Matching jobs"></div>
+            <p class="small timesheet-job-picker__status" role="status" data-job-status></p>
+        </dialog>
     `;
+    installAdminTimesheetEditControls(panel);
 }
+
+function installAdminTimesheetEditControls(panel) {
+    const rows = panel.querySelector("#adminTimesheetEditRows");
+    const dialog = panel.querySelector("#adminTimesheetJobPicker");
+    const search = dialog.querySelector("#adminTimesheetJobSearch");
+    const options = dialog.querySelector("#adminTimesheetJobOptions");
+    const includeInactive = dialog.querySelector("#adminTimesheetIncludeInactiveJobs");
+    const status = dialog.querySelector("[data-job-status]");
+    let jobRow = null;
+
+    function renderJobs() {
+        const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const matches = jobs.filter((job) => {
+            if (!job.job_name || (!includeInactive.checked && job.active === false)) return false;
+            const searchable = getJgcJobSearchText(job);
+            return terms.every((term) => searchable.includes(term));
+        });
+        const limit = 50;
+        options.innerHTML = matches.slice(0, limit).map((job) => getJgcJobOptionHtml(
+            job, 'data-timesheet-job-id="' + escapeHtml(String(job.id)) + '"'
+        )).join("");
+        status.textContent = !matches.length ? "No matching jobs." :
+            matches.length > limit ? "Showing the first 50 jobs. Type to narrow the list." : "";
+        options.scrollTop = 0;
+    }
+
+    rows.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-pick-timesheet-job]");
+        if (!button) return;
+        jobRow = button.closest("tr");
+        search.value = "";
+        includeInactive.checked = false;
+        renderJobs();
+        dialog.showModal();
+        search.focus();
+    });
+    rows.addEventListener("change", (event) => {
+        const field = event.target.dataset.field;
+        if (!["entryType", "timeIn", "timeOut", "tookLunch"].includes(field)) return;
+        const row = event.target.closest("tr");
+        const isWork = row.querySelector('[data-field="entryType"]').value === "work";
+        if (field === "entryType") {
+            row.querySelector("[data-pick-timesheet-job]").hidden = !isWork;
+        }
+        const timeIn = row.querySelector('[data-field="timeIn"]').value;
+        const timeOut = row.querySelector('[data-field="timeOut"]').value;
+        const tookLunch = isWork && row.querySelector('[data-field="tookLunch"]').checked;
+        row.querySelector('[data-field="hours"]').value = calculateAdminTimesheetHours(timeIn, timeOut, tookLunch).toFixed(2);
+    });
+    search.addEventListener("input", renderJobs);
+    includeInactive.addEventListener("change", renderJobs);
+    options.addEventListener("click", (event) => {
+        const option = event.target.closest("[data-timesheet-job-id]");
+        const job = option && jobs.find((item) => String(item.id) === option.dataset.timesheetJobId);
+        if (!job || !jobRow) return;
+        jobRow.querySelector('[data-field="jobName"]').value = job.job_name;
+        jobRow.querySelector('[data-field="jobNumber"]').value = String(job.job_number || "").trim();
+        dialog.close();
+    });
+    dialog.querySelector("[data-close-timesheet-job-picker]").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            event.preventDefault();
+            dialog.close();
+            return;
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const choices = Array.from(options.querySelectorAll("button"));
+        if (!choices.length || (event.target !== search && !options.contains(event.target))) return;
+
+        const direction = event.key === "ArrowDown" ? 1 : -1;
+        const index = event.target === search && direction < 0 ? 0 : choices.indexOf(event.target);
+        const next = (index + direction + choices.length) % choices.length;
+        event.preventDefault();
+        choices[next].focus();
+    });
+    dialog.addEventListener("close", () => {
+        if (!dialog.open) jobRow = null;
+    });
+}
+
 
 function getTimesheetEditRowHtml(entry) {
     const dayOptions = getTimesheetDayNames().map((day) => {
@@ -2267,16 +2349,19 @@ function getTimesheetEditRowHtml(entry) {
                 </select>
             </td>
             <td>
-                <input class="job-name-input" data-field="jobName" value="${escapeHtml(entry.jobName || "")}">
+                <div class="timesheet-edit-job">
+                    <input class="job-name-input" data-field="jobName" aria-label="Job name" value="${escapeHtml(entry.jobName || "")}">
+                    <button type="button" class="secondary" data-pick-timesheet-job${entry.entryType === "work" ? "" : " hidden"}>Pick job</button>
+                </div>
                 <input type="hidden" data-field="vacationRequestId" value="${escapeHtml(entry.vacationRequestId || "")}">
             </td>
-            <td><input data-field="jobNumber" value="${escapeHtml(entry.jobNumber || "")}"></td>
+            <td><input data-field="jobNumber" aria-label="Job number" value="${escapeHtml(entry.jobNumber || "")}"></td>
             <td><input data-field="leaveNote" value="${escapeHtml(entry.leaveNote || "")}"></td>
-            <td><select data-field="timeIn">${getAdminTimeOptions(entry.timeIn || "")}</select></td>
-            <td><select data-field="timeOut">${getAdminTimeOptions(entry.timeOut || "")}</select></td>
-            <td><input type="checkbox" data-field="tookLunch"${entry.tookLunch ? " checked" : ""}></td>
+            <td><input type="time" data-field="timeIn" aria-label="Time in" value="${escapeHtml(entry.timeIn || "")}"></td>
+            <td><input type="time" data-field="timeOut" aria-label="Time out" value="${escapeHtml(entry.timeOut || "")}"></td>
+            <td><input type="checkbox" data-field="tookLunch" aria-label="Lunch"${entry.tookLunch ? " checked" : ""}></td>
             <td><input type="checkbox" data-field="nightWork"${entry.nightWork ? " checked" : ""}></td>
-            <td><input data-field="hours" type="number" step="0.25" min="0" value="${Number(entry.hours || 0).toFixed(2)}"></td>
+            <td><input data-field="hours" aria-label="Hours" type="number" step="0.01" min="0" value="${Number(entry.hours || 0).toFixed(2)}"></td>
             <td><button type="button" class="delete-button" onclick="removeAdminTimesheetEditRow(this)">Delete</button></td>
         </tr>
     `;
@@ -2289,7 +2374,9 @@ function addAdminTimesheetEditRow() {
         return;
     }
 
-    document.getElementById("adminTimesheetEditRows").insertAdjacentHTML("beforeend", getTimesheetEditRowHtml(normalizeAdminTimesheetEntry({}, week)));
+    const rows = document.getElementById("adminTimesheetEditRows");
+    rows.insertAdjacentHTML("beforeend", getTimesheetEditRowHtml(normalizeAdminTimesheetEntry({}, week)));
+    rows.lastElementChild.querySelector('[data-field="day"]').focus();
 }
 
 function removeAdminTimesheetEditRow(button) {
@@ -2316,7 +2403,7 @@ function collectAdminTimesheetEntries(week) {
         const leaveNote = getValue("leaveNote");
         const timeIn = getValue("timeIn");
         const timeOut = getValue("timeOut");
-        const calculatedHours = calculateAdminTimesheetHours(timeIn, timeOut, tookLunch);
+        const calculatedHours = calculateAdminTimesheetHours(timeIn, timeOut, entryType === "work" && tookLunch);
         const enteredHours = Number(getValue("hours"));
         const hours = Number.isFinite(enteredHours) && enteredHours > 0 ? enteredHours : calculatedHours;
 

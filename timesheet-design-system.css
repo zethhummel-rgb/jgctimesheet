@@ -1426,6 +1426,81 @@ body.timesheet-page {
     min-width: 160px;
 }
 
+#timesheetsSection .timesheet-edit-job {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 200px;
+}
+
+#timesheetsSection .timesheet-edit-job .job-name-input {
+    min-width: 0;
+    flex: 1 1 0;
+}
+
+#timesheetsSection .timesheet-edit-job button {
+    width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+#timesheetsSection .timesheet-job-picker {
+    box-sizing: border-box;
+    width: min(500px, calc(100% - 28px));
+    max-height: calc(100dvh - 28px);
+    overflow: auto;
+    padding: 18px;
+    color: var(--jgc-color-text-dark);
+    background: var(--jgc-color-surface);
+    border: 1px solid var(--jgc-color-input-border);
+    border-radius: var(--jgc-radius-lg);
+}
+
+#timesheetsSection .timesheet-job-picker::backdrop {
+    background: color-mix(in srgb, var(--jgc-color-page-deep) 70%, transparent);
+}
+
+.timesheet-job-picker__header,
+#timesheetsSection .timesheet-job-picker__filter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.timesheet-job-picker__header {
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+
+.timesheet-job-picker__header h3 {
+    margin: 0;
+    color: var(--jgc-color-text-dark);
+}
+
+#timesheetsSection .timesheet-job-picker__header button {
+    flex: 0 0 auto;
+    width: auto;
+}
+
+#timesheetsSection .timesheet-job-picker__filter {
+    margin: 10px 0;
+}
+
+#timesheetsSection .timesheet-job-picker__filter input {
+    width: auto;
+    margin: 0;
+}
+
+.timesheet-job-picker__options {
+    max-height: min(340px, 44dvh);
+    overflow-y: auto;
+    border-radius: var(--jgc-radius-md);
+}
+
+.timesheet-job-picker__status:empty {
+    display: none;
+}
+
 #timesheetsSection .admin-time-entry-card {
     margin-bottom: 14px;
     background: var(--jgc-color-surface);
