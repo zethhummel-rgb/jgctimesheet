@@ -1155,7 +1155,7 @@ function getAdminTimesheetLongDays(entries) {
         dailyHours.set(day, (dailyHours.get(day) || 0) + hours);
     });
 
-    return getTimesheetEmailDayOrder().map((day) => ({
+    return getTimesheetDisplayDayOrder().map((day) => ({
         day,
         hours: dailyHours.get(day) || 0
     })).filter((item) => item.hours > 14);
@@ -1926,12 +1926,23 @@ function getTimesheetEntryDate(entry) {
     return date;
 }
 
-function getTimesheetEmailDayOrder() {
+function getTimesheetDisplayDayOrder() {
     return ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 }
 
+function compareSubmittedTimesheetEntries(a, b) {
+    const days = getTimesheetDisplayDayOrder();
+    const dayPosition = (entry) => {
+        const position = days.indexOf(getTimesheetEntryValue(entry, "day", "day_of_week", ""));
+        return position < 0 ? days.length : position;
+    };
+    const timeA = getTimesheetEntryValue(a, "timeIn", "time_in", "") || "24:00";
+    const timeB = getTimesheetEntryValue(b, "timeIn", "time_in", "") || "24:00";
+    return dayPosition(a) - dayPosition(b) || String(timeA).localeCompare(String(timeB));
+}
+
 function sortTimesheetEntriesForEmail(entries) {
-    const dayOrder = getTimesheetEmailDayOrder();
+    const dayOrder = getTimesheetDisplayDayOrder();
 
     return entries.slice().sort((a, b) => {
         const dayA = getTimesheetEntryValue(a, "day", "day_of_week", "");
@@ -1962,7 +1973,7 @@ function getTimesheetEmailDayHeading(day, entries) {
 function getTimesheetEntriesByEmailDay(entries) {
     const sortedEntries = sortTimesheetEntriesForEmail(entries);
 
-    return getTimesheetEmailDayOrder().map((day) => {
+    return getTimesheetDisplayDayOrder().map((day) => {
         const dayEntries = sortedEntries.filter((entry) => getTimesheetEntryValue(entry, "day", "day_of_week", "") === day);
 
         if (!dayEntries.length) {
@@ -2082,6 +2093,7 @@ function normalizeAdminTimesheetEntry(entry, week) {
     const tookLunch = Boolean(getTimesheetEntryValue(entry, "tookLunch", "took_lunch", false));
 
     return {
+        id: entry?.id,
         user: week.worker_name,
         weekStartValue: weekStart,
         weekStart: getTimesheetEntryValue(entry, "weekStart", "week_start_label", weekStart ? formatTimesheetPdfDate(makeLocalDate(weekStart)) : ""),
@@ -2137,7 +2149,7 @@ function viewSubmittedTimesheetHours(id) {
     }
 
     const panel = document.getElementById("timesheetViewPanel");
-    const entries = Array.isArray(week.entries) ? week.entries : [];
+    const entries = Array.isArray(week.entries) ? week.entries.slice().sort(compareSubmittedTimesheetEntries) : [];
     const totalHours = getAdminTimesheetTotalHours(week);
 
     panel.hidden = false;
@@ -2190,7 +2202,9 @@ function closeSubmittedTimesheetHours() {
 
 function renderTimesheetEditPanel(week) {
     const panel = document.getElementById("timesheetEditPanel");
-    const entries = (Array.isArray(week.entries) ? week.entries : []).map((entry) => normalizeAdminTimesheetEntry(entry, week));
+    const entries = (Array.isArray(week.entries) ? week.entries : [])
+        .map((entry, sourceIndex) => ({ entry: normalizeAdminTimesheetEntry(entry, week), sourceIndex }))
+        .sort((a, b) => compareSubmittedTimesheetEntries(a.entry, b.entry));
 
     panel.hidden = false;
     panel.innerHTML = `
@@ -2217,7 +2231,7 @@ function renderTimesheetEditPanel(week) {
                     </tr>
                 </thead>
                 <tbody id="adminTimesheetEditRows">
-                    ${entries.map((entry) => getTimesheetEditRowHtml(entry)).join("")}
+                    ${entries.map(({ entry, sourceIndex }) => getTimesheetEditRowHtml(entry, sourceIndex)).join("")}
                 </tbody>
             </table>
         </div>
@@ -2325,8 +2339,8 @@ function installAdminTimesheetEditControls(panel) {
 }
 
 
-function getTimesheetEditRowHtml(entry) {
-    const dayOptions = getTimesheetDayNames().map((day) => {
+function getTimesheetEditRowHtml(entry, sourceIndex = Number.MAX_SAFE_INTEGER) {
+    const dayOptions = getTimesheetDisplayDayOrder().map((day) => {
         return '<option value="' + day + '"' + (entry.day === day ? " selected" : "") + ">" + day + "</option>";
     }).join("");
     const typeOptions = [
@@ -2337,7 +2351,7 @@ function getTimesheetEditRowHtml(entry) {
     ].map(([value, label]) => '<option value="' + value + '"' + ((entry.entryType || "work") === value ? " selected" : "") + ">" + label + "</option>").join("");
 
     return `
-        <tr>
+        <tr data-source-index="${sourceIndex}" data-source-entry-id="${escapeHtml(entry.id || "")}">
             <td><select data-field="day"><option value="">Day</option>${dayOptions}</select></td>
             <td><select data-field="entryType">${typeOptions}</select></td>
             <td>
@@ -2384,7 +2398,9 @@ function removeAdminTimesheetEditRow(button) {
 }
 
 function collectAdminTimesheetEntries(week) {
-    const rows = Array.from(document.querySelectorAll("#adminTimesheetEditRows tr"));
+    // Keep the saved positions because Accounting uses them for older entries without an ID.
+    const rows = Array.from(document.querySelectorAll("#adminTimesheetEditRows tr"))
+        .sort((a, b) => Number(a.dataset.sourceIndex) - Number(b.dataset.sourceIndex));
     const weekStart = getAdminTimesheetWeekStart(week);
     const weekEnd = getAdminTimesheetWeekEnd(week, weekStart);
 
@@ -2408,6 +2424,7 @@ function collectAdminTimesheetEntries(week) {
         const hours = Number.isFinite(enteredHours) && enteredHours > 0 ? enteredHours : calculatedHours;
 
         return {
+            ...(row.dataset.sourceEntryId ? { id: row.dataset.sourceEntryId } : {}),
             user: week.worker_name,
             weekStartValue: weekStart,
             weekStart: weekStart ? formatTimesheetPdfDate(makeLocalDate(weekStart)) : "",
