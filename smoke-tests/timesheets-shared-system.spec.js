@@ -176,17 +176,17 @@ test("Timesheets family has one token-only visual source", async () => {
   expect(employeeHead).not.toMatch(/<style\b/i);
   expect(employeeHead).not.toContain("styles.css");
   expect(employeeHead).toContain('jgc-design-system.css?v=14');
-  expect(employeeHead).toContain('timesheet-design-system.css?v=8');
+  expect(employeeHead).toContain('timesheet-design-system.css?v=9');
   expect(employee).toMatch(/<body\b[^>]*\bjgc-system-page\b/i);
   expect(employee.match(/<style\b/gi) || [], "Only the generated PDF template keeps its print style block").toHaveLength(1);
   expect(featureCss, "Timesheet-only CSS must use centralized design tokens").not.toMatch(/#[0-9a-f]{3,8}|rgba?\(/i);
-  expect(admin).toContain('timesheet-design-system.css?v=8');
+  expect(admin).toContain('timesheet-design-system.css?v=9');
   expect(adminCss).not.toMatch(/admin-time-entry-card|timesheet-(?:edit|worker)/i);
   expect(adminJs.match(/\sstyle\s*=/gi) || [], "Only the generated Admin PDF night row keeps inline print styling").toHaveLength(1);
   const releaseMatch = serviceWorker.match(/const JGC_RELEASE_ID = "(\d+)"/);
   expect(releaseMatch, "The service worker must expose a numeric release id").not.toBeNull();
   expect(Number(releaseMatch[1])).toBeGreaterThanOrEqual(758);
-  expect(serviceWorker).toContain('timesheet-design-system.css?v=8');
+  expect(serviceWorker).toContain('timesheet-design-system.css?v=9');
 });
 
 for (const viewport of [
@@ -263,5 +263,99 @@ for (const viewport of [
     expect(layout.controlsContained).toBe(true);
     expect(errors).toEqual([]);
     await context.close();
+  });
+}
+
+for (const width of [390, 1366]) {
+  test('admin can assign and save submitted timesheet hours using the job picker at ' + width + 'px', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await installState(page, [
+      { id: "north-gates", job_number: "99001", job_name: "Gate Repair", customer: "North Centre", active: true },
+      { id: "south-gates", job_number: "99002", job_name: "Gate Repair", customer: "South Centre", active: true },
+      { id: "closed-gates", job_number: "99003", job_name: "Previous Gate Repair", active: false }
+    ]);
+    const weekId = "00000000-0000-4000-8000-000000000996";
+    let week = {
+      id: weekId,
+      worker_name: "timesheets style test",
+      week_label: "Dec 13, 2026 to Dec 19, 2026",
+      submitted_at: "2026-12-20T13:00:00.000Z",
+      total_hours: 8,
+      entries: [{
+        day: "Monday", entryType: "work", weekStartValue: "2026-12-13", weekEnd: "Dec 19, 2026",
+        jobName: "Previous Gate Repair", jobNumber: "99003", timeIn: "07:15", timeOut: "15:45", tookLunch: true, hours: "8.00"
+      }]
+    };
+    const updates = [];
+    await page.route(supabaseOrigin + "/rest/v1/previous_timesheet_weeks**", async (route) => {
+      const request = route.request();
+      if (request.method() === "PATCH") {
+        updates.push({ id: new URL(request.url()).searchParams.get("id"), ...request.postDataJSON() });
+        week = { ...week, ...request.postDataJSON() };
+        await route.fulfill({ status: 204 });
+        return;
+      }
+      await route.fulfill({ json: [week] });
+    });
+
+    async function openEditor() {
+      await page.goto("/admin.html?tab=timesheets", { waitUntil: "domcontentloaded" });
+      await page.locator("#timesheetWorkerFilter").fill("timesheets style test");
+      await page.locator("#timesheetsList").getByRole("button", { name: "Edit", exact: true }).click();
+    }
+
+    await openEditor();
+    const rows = page.locator("#adminTimesheetEditRows tr");
+    const existing = rows.first();
+    await expect(existing.getByLabel("Time in")).toHaveValue("07:15");
+    await expect(existing.getByLabel("Job number")).toHaveValue("99003");
+    await existing.getByLabel("Time out").fill("16:15");
+    await expect(existing.getByLabel("Hours")).toHaveValue("8.50");
+    await existing.getByRole("button", { name: "Pick job" }).click();
+    const picker = page.getByRole("dialog", { name: "Choose a job" });
+    const search = picker.getByRole("searchbox", { name: "Search jobs" });
+    await search.fill("99003");
+    await expect(picker.getByRole("status")).toHaveText("No matching jobs.");
+    await picker.getByLabel("Include inactive jobs").check();
+    await expect(picker.getByRole("option", { name: /99003.*Previous Gate Repair/ })).toBeVisible();
+    await search.press("Escape");
+    await expect(picker).toBeHidden();
+
+    await page.getByRole("button", { name: "Add Entry", exact: true }).click();
+    await expect(rows).toHaveCount(2);
+    const added = rows.last();
+    await added.locator('[data-field="day"]').selectOption("Tuesday");
+    await added.getByRole("button", { name: "Pick job" }).click();
+    await expect(search).toBeFocused();
+    await search.fill("South Gate");
+    await expect(picker.getByRole("option")).toHaveCount(1);
+    await picker.screenshot({ path: testInfo.outputPath("admin-timesheet-job-picker.png") });
+    await search.press("ArrowDown");
+    await expect(picker.getByRole("option", { name: /99002.*Gate Repair.*South Centre/ })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(picker).toBeHidden();
+    await expect(added.getByLabel("Job name")).toHaveValue("Gate Repair");
+    await expect(added.getByLabel("Job number")).toHaveValue("99002");
+    await expect(existing.getByLabel("Job number")).toHaveValue("99003");
+
+    await added.getByLabel("Time in").fill("07:15");
+    await added.getByLabel("Time out").fill("15:30");
+    await added.getByRole("checkbox", { name: "Lunch" }).check();
+    await expect(added.getByLabel("Hours")).toHaveValue("7.75");
+    await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+    await expect(page.locator("#timesheetEditPanel")).toBeHidden();
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({
+      id: "eq." + weekId,
+      total_hours: 16.25,
+      entries: [
+        { day: "Monday", jobName: "Previous Gate Repair", jobNumber: "99003", timeIn: "07:15", timeOut: "16:15", hours: "8.50" },
+        { day: "Tuesday", jobName: "Gate Repair", jobNumber: "99002", timeIn: "07:15", timeOut: "15:30", tookLunch: true, hours: "7.75" }
+      ]
+    });
+
+    await openEditor();
+    await expect(rows.last().getByLabel("Job number")).toHaveValue("99002");
+    await expect(rows.last().getByLabel("Hours")).toHaveValue("7.75");
   });
 }
