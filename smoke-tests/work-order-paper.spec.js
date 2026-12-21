@@ -145,6 +145,88 @@ test('an unsaved employee selection survives refresh and new numbers use the exi
   expect(db.work_orders).toHaveLength(1);
 });
 
+for (const layout of [{width:1440, theme:'light'}, {width:390, theme:'dark'}]) {
+  test('crew highlights are suggestions only at '+layout.width+'px', async ({page}, testInfo) => {
+    await page.setViewportSize({width:layout.width, height:950});
+    const {db,writes,emails}=await setup(page,{theme:layout.theme});
+    for (const [index,name] of ['Alex Morgan','Sam Lee','Cameron Robertson','Taylor Nguyen','Chris Wilson'].entries()) {
+      const id='crew-'+index;
+      db.work_order_labour_workers.push({id,profile_id:'profile-'+index,display_name:name,worker_key:name.toLowerCase(),approved:true});
+      db.employee_feature_access.push({worker_id:id,feature_key:'work_orders',enabled:true});
+    }
+    await page.evaluate(()=>loadEmployees());
+    await page.getByRole('button',{name:'New Work Order',exact:true}).click();
+    const calls=[];
+    let matches=[workerId,'crew-2','hidden-worker'];
+    await page.route(origin+'/rest/v1/rpc/work_order_timesheet_crew',route=>{
+      const body=route.request().postDataJSON();
+      calls.push(body);
+      const ids=body.p_work_date==='2026-12-10' ? matches : [];
+      return route.fulfill({json:ids.map(worker_id=>({worker_id}))});
+    });
+    const picker=page.locator('#employeePicker');
+    const highlighted=picker.locator('.wo-time-match');
+    const checked=picker.locator('input:checked');
+    const date=page.locator('#woDate');
+    await date.fill('2026-12-10');
+    expect(calls).toHaveLength(0);
+    await page.locator('#woJobSearch').fill('25169');
+    await page.locator('#woJobSuggestions button').first().click();
+    await expect(page.locator('#crewCount')).toHaveText('2 logged time');
+    await page.locator('summary',{hasText:'Choose employees'}).click();
+    await expect(highlighted).toHaveCount(2);
+    await expect(highlighted.locator('span')).toHaveText(['Cameron Robertson','Zeth Hummel']);
+    await expect(highlighted.locator('small').first()).toBeVisible();
+    await expect(checked).toHaveCount(0);
+    await expect(page.locator('#labourPreview')).toHaveText('Select employees to preview labour.');
+    expect(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+    await page.locator('.wo-labour-controls').evaluate(el=>el.scrollIntoView({block:'center'}));
+    await page.locator('.wo-labour-controls').screenshot({path:testInfo.outputPath('crew.png')});
+    await highlighted.first().locator('input').check();
+    await expect(checked).toHaveCount(1);
+    await expect(page.locator('#labourPreview')).toContainText('Time logged · hours not shown');
+    expect(calls).toEqual([{p_job_id:jobId,p_work_date:'2026-12-10'}]);
+    await date.fill('2026-12-11');
+    await expect(page.locator('#crewStatus')).toContainText('No matching time');
+    await expect(highlighted).toHaveCount(0);
+    await expect(checked).toHaveCount(1);
+    await date.fill('2026-12-10');
+    await expect(highlighted).toHaveCount(2);
+    matches=['crew-0'];
+    await page.getByRole('button',{name:'Refresh timesheet hours',exact:true}).click();
+    await expect(highlighted.locator('span')).toHaveText('Alex Morgan');
+    await expect(checked).toHaveAttribute('data-employee-id','crew-2');
+    await page.locator('#woJobClear').click();
+    await expect(highlighted).toHaveCount(0);
+    await expect(page.locator('#crewCount')).toBeHidden();
+    expect(writes.filter(w=>w.table==='timesheet_entries'||w.table==='previous_timesheet_weeks')).toEqual([]);
+    expect(emails).toHaveLength(0);
+  });
+}
+
+test('a late response or failed crew check never leaves old highlights behind',async({page})=>{
+  await setup(page);
+  let pending;
+  await page.route(origin+'/rest/v1/rpc/work_order_timesheet_crew',route=>{
+    const date=route.request().postDataJSON().p_work_date;
+    if(date==='2026-12-10') { pending=route; return; }
+    if(date==='2026-12-12') return route.fulfill({status:403,json:{message:'Unavailable'}});
+    return route.fulfill({json:[{worker_id:workerId}]});
+  });
+  await page.locator('summary',{hasText:'Choose employees'}).click();
+  const date=page.locator('#woDate');
+  await date.fill('2026-12-10');
+  await expect.poll(()=>Boolean(pending)).toBe(true);
+  await date.fill('2026-12-11');
+  await expect(page.locator('#crewCount')).toHaveText('1 logged time');
+  await pending.fulfill({json:[]});
+  await expect(page.locator('#employeePicker .wo-time-match input')).toBeChecked();
+  await date.fill('2026-12-12');
+  await expect(page.locator('#crewStatus')).toContainText('Couldn’t check');
+  await expect(page.locator('#employeePicker .wo-time-match')).toHaveCount(0);
+  await expect(page.locator('#employeePicker input')).toBeChecked();
+});
+
 test('normal and early submit keep their existing timing and lock rules with automatic status',async({page})=>{
   const {db,emails}=await setup(page);
   await page.locator('#submitButton').click();
