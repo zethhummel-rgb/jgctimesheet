@@ -379,3 +379,106 @@ for (const width of [390, 1366]) {
     await expect(rows.nth(1).getByLabel("Hours")).toHaveValue("7.75");
   });
 }
+
+async function installLastWeekFixture(page, initialState = "ready") {
+  await page.clock.setFixedTime(new Date("2026-12-07T16:00:00Z"));
+  await installState(page);
+  const worker = "timesheets style test";
+  const lastWeekStart = "2026-11-29";
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+  const lastWeek = days.map((day, index) => ({
+    id: "last-" + index, worker_name: worker, week_start: lastWeekStart, week_end: "Dec 5, 2026",
+    job_name: "Last Week Repair", job_number: "99001", day_of_week: day, entry_type: "work",
+    time_in: "07:00", time_out: "15:30", took_lunch: true, hours: 8,
+  }));
+  const current = { ...lastWeek[0], id: "current-1", week_start: "2026-12-06", week_end: "Dec 12, 2026",
+    job_name: "Current Week Job", job_number: "99002" };
+  let live = initialState === "missing" ? lastWeek.slice(0, 4).concat(current) : lastWeek.concat(current);
+  let archives = initialState === "submitted" ? [{
+    id: "submitted-last-week", worker_name: worker, submitted_at: "2026-12-05T16:00:00Z",
+    week_label: "Nov 29, 2026 to Dec 5, 2026", entries: [{ weekStartValue: lastWeekStart }], total_hours: 40
+  }] : [];
+  const calls = { archives: [], deletedWeeks: [], emails: [], failArchive: false };
+  await page.route(supabaseOrigin + "/rest/v1/previous_timesheet_weeks**", async (route) => {
+    if (route.request().method() === "POST") {
+      const record = route.request().postDataJSON();
+      calls.archives.push(record);
+      if (calls.failArchive) {
+        await route.fulfill({ status: 409, json: { message: "Test archive unavailable" } });
+        return;
+      }
+      archives.push({ ...record, id: "saved-last-week", submitted_at: "2026-12-07T16:00:00Z" });
+      await route.fulfill({ status: 201, body: "" });
+      return;
+    }
+    await route.fulfill({ json: archives });
+  });
+  await page.route(supabaseOrigin + "/rest/v1/timesheet_entries**", async (route) => {
+    if (route.request().method() === "DELETE") {
+      const week = new URL(route.request().url()).searchParams.get("week_start");
+      calls.deletedWeeks.push(week);
+      live = live.filter((entry) => "eq." + entry.week_start !== week);
+      await route.fulfill({ status: 204 });
+      return;
+    }
+    await route.fulfill({ json: live });
+  });
+  await page.route("https://script.google.com/**", async (route) => {
+    calls.emails.push(route.request().postDataJSON());
+    await route.fulfill({ json: {} });
+  });
+  await page.goto("/timesheet.html", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#lastWeekSubmitDetail")).not.toContainText("Loading hours");
+  return { calls, lastWeekStart };
+}
+
+test("Submit last week keeps this week open and emails only the saved previous week", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  const { calls, lastWeekStart } = await installLastWeekFixture(page);
+  await expect(page.locator("#lastWeekSubmitDetail")).toContainText("40.00 hrs ready to submit");
+  const submit = page.getByRole("button", { name: "Submit last week", exact: true });
+  await expect(submit).toBeInViewport();
+  await expect(submit).toBeEnabled();
+  const selectedWeek = await page.evaluate(() => getSelectedWeekStartValue());
+  await page.locator("#jobName").fill("Unfinished new entry");
+  const messages = [];
+  page.on("dialog", async (dialog) => {
+    messages.push(dialog.message());
+    await dialog.accept(dialog.type() === "prompt" ? "Last week note" : undefined);
+  });
+
+  calls.failArchive = true;
+  await submit.click();
+  await expect.poll(() => messages).toContain("This week could not be saved online. Your entries are still available. Please try again.");
+  await expect(submit).toBeEnabled();
+  expect(calls.deletedWeeks).toEqual([]);
+  expect(calls.emails).toEqual([]);
+
+  calls.failArchive = false;
+  await submit.click();
+  await expect.poll(() => calls.emails.length).toBe(1);
+  await expect(page.locator("#lastWeekSubmitDetail")).toContainText("Submitted");
+  await expect(submit).toBeDisabled();
+  await expect(page.locator("#currentTabButton")).toHaveClass(/active-tab/);
+  await expect(page.locator("#jobName")).toHaveValue("Unfinished new entry");
+  expect(await page.evaluate(() => getSelectedWeekStartValue())).toBe(selectedWeek);
+  expect(calls.archives).toHaveLength(2);
+  const record = calls.archives[1];
+  expect(record.note).toBe("Last week note");
+  expect(record.total_hours).toBe(40);
+  expect(record.entries.map((entry) => entry.weekStartValue)).toEqual(Array(5).fill(lastWeekStart));
+  expect(calls.deletedWeeks).toEqual(["eq." + lastWeekStart]);
+  expect(calls.emails[0].weekLabel).toBe(record.week_label);
+  expect(calls.emails[0].pdfHtml).toContain("Last Week Repair");
+  expect(calls.emails[0].pdfHtml).not.toContain("Current Week Job");
+});
+
+for (const [state, status] of [["missing", "Missing Friday"], ["submitted", "Submitted"]]) {
+  test("Submit last week is disabled for a " + state + " week", async ({ page }) => {
+    const { calls } = await installLastWeekFixture(page, state);
+    await expect(page.locator("#lastWeekSubmitDetail")).toContainText(status);
+    await expect(page.getByRole("button", { name: "Submit last week", exact: true })).toBeDisabled();
+    expect(calls.archives).toEqual([]);
+    expect(calls.emails).toEqual([]);
+  });
+}

@@ -35,6 +35,14 @@
   <button class="jgc-button" type="button" onclick="emailEntries()">Submit week now</button>
 </div>
 
+<div class="week-submit-banner jgc-notice active" aria-labelledby="lastWeekSubmitTitle">
+  <div class="week-submit-copy">
+    <strong id="lastWeekSubmitTitle">Last week’s timesheet</strong>
+    <span id="lastWeekSubmitDetail" aria-live="polite"></span>
+  </div>
+  <button id="submitLastWeekButton" class="jgc-button" type="button" disabled onclick="emailEntries(getLastWeekStartValue(), true)">Submit last week</button>
+</div>
+
 <div class="timesheet-shell">
 <div class="card calendar-card jgc-panel">
   <div class="timesheet-calendar-header">
@@ -214,6 +222,8 @@ let memoryTimesheets = [];
 let rawSupabaseTimesheetRows = [];
 let editingEntryId = null;
 let isSavingTimeEntry = false;
+let isSubmittingTimesheetWeek = false;
+let lastWeekDataLoaded = false;
 let timesheetSyncInFlightPromise = null;
 let entriesTab = "current";
 let weeklySummaryMobileView = localStorage.getItem("jgcTimesheetWeeklyMobileView") || "cards";
@@ -1673,16 +1683,43 @@ function getSelectedWeekStart() {
   return document.getElementById("weekStart").value;
 }
 
-function isEntryInSelectedWeek(entry) {
-  const selectedWeekStart = getSelectedWeekStartValue();
+function isEntryInSelectedWeek(entry, selectedWeekStart) {
   const entryWeekStart = String(entry && (entry.weekStartValue || entry.week_start) || "");
   return Boolean(selectedWeekStart && entryWeekStart === selectedWeekStart);
 }
 
-function getSelectedWeekVisibleEntries(entries) {
+function getSelectedWeekVisibleEntries(entries, weekStart = getSelectedWeekStartValue()) {
   return (entries || []).filter(function(entry) {
-    return isEntryInSelectedWeek(entry) && shouldShowEntryInCurrentWeekView(entry);
+    return isEntryInSelectedWeek(entry, weekStart) && shouldShowEntryInCurrentWeekView(entry, weekStart);
   });
+}
+
+function getLastWeekStartValue() {
+  const date = getWeekStartDate(new Date());
+  date.setDate(date.getDate() - 7);
+  return formatDateValue(date);
+}
+
+function renderLastWeekSubmitBanner() {
+  const weekStart = getLastWeekStartValue();
+  const weekEnd = makeLocalDate(weekStart);
+  weekEnd.setDate(weekEnd.getDate() + 6);
+  const entries = getSelectedWeekVisibleEntries(loadTimesheets(), weekStart);
+  const missing = getMissingMandatoryWeekdays(entries, weekStart);
+  const submitted = isWeekAlreadySubmitted(weekStart);
+  const button = document.getElementById("submitLastWeekButton");
+  let status = "Loading hours…";
+
+  if (lastWeekDataLoaded) {
+    if (submitted) status = "Submitted";
+    else if (!entries.length) status = "No saved entries";
+    else if (missing.length) status = "Missing " + missing.join(", ");
+    else status = getTotalHours(entries).toFixed(2) + " hrs ready to submit";
+  }
+
+  document.getElementById("lastWeekSubmitDetail").textContent =
+    formatDate(makeLocalDate(weekStart)) + " to " + formatDate(weekEnd) + " · " + status;
+  button.disabled = !lastWeekDataLoaded || submitted || !entries.length || missing.length > 0 || isSubmittingTimesheetWeek;
 }
 
 function renderWeekSubmitBanner() {
@@ -1694,7 +1731,8 @@ function renderWeekSubmitBanner() {
 
   const entries = getSelectedWeekVisibleEntries(loadTimesheets());
   const missingWeekdays = getMissingMandatoryWeekdays(entries);
-  const ready = entriesTab !== "previous" && entries.length > 0 && missingWeekdays.length === 0;
+  const ready = entriesTab !== "previous" && getSelectedWeekStartValue() !== getLastWeekStartValue() &&
+    entries.length > 0 && missingWeekdays.length === 0;
 
   banner.classList.toggle("active", ready);
 
@@ -3423,18 +3461,30 @@ async function clearEntries() {
   updateJobSuggestions();
 }
 
-async function emailEntries() {
-  const entries = getSelectedWeekVisibleEntries(loadTimesheets());
+async function emailEntries(weekStart = getSelectedWeekStartValue(), keepCurrentView = false) {
+  if (isSubmittingTimesheetWeek) return;
 
-  if (entries.length === 0) {
+  if (isWeekAlreadySubmitted(weekStart)) {
+    alert("This timesheet has already been submitted.");
+    return;
+  }
+
+  const entries = getSelectedWeekVisibleEntries(loadTimesheets(), weekStart);
+  if (!entries.length) {
     alert("No entries to email yet.");
     return;
   }
 
-  const missingWeekdays = getMissingMandatoryWeekdays(entries);
-
+  const missingWeekdays = getMissingMandatoryWeekdays(entries, weekStart);
   if (missingWeekdays.length) {
     alert("Please account for every required weekday from your Employment Start Date before submitting. Missing: " + missingWeekdays.join(", ") + ".");
+    return;
+  }
+
+  if (!supabaseClient || !navigator.onLine || getPendingTimesheetQueue().some(function(item) {
+    return item.workerName === currentUser && item.row?.week_start === weekStart;
+  })) {
+    alert("Connect to the internet and sync saved entries before submitting this week.");
     return;
   }
 
@@ -3451,25 +3501,29 @@ async function emailEntries() {
     return;
   }
 
-  const note = noteResponse.trim();
-  const confirmed = confirm("This submission is final. Submit this timesheet now?");
-
-  if (!confirmed) {
+  const weekLabel = getWeekLabel(entries);
+  if (!confirm("Submit and email the timesheet for " + weekLabel + "? This submission is final.")) {
     return;
   }
 
-  const weekLabel = getWeekLabel(entries);
-  const subject = "Timesheet - " + getDisplayWorkerName() + " - " + weekLabel;
-  const totalHours = getTotalHours(entries);
-  const body = buildTimesheetEmailBody(entries, weekLabel, totalHours, note);
-  const pdfHtml = buildTimesheetPdfHtml(entries, weekLabel, totalHours, note);
-  const archiveResult = await archiveCurrentEntries(entries, totalHours, weekLabel, note);
+  isSubmittingTimesheetWeek = true;
+  renderLastWeekSubmitBanner();
+  try {
+    const note = noteResponse.trim();
+    const subject = "Timesheet - " + getDisplayWorkerName() + " - " + weekLabel;
+    const totalHours = getTotalHours(entries);
+    const body = buildTimesheetEmailBody(entries, weekLabel, totalHours, note);
+    const pdfHtml = buildTimesheetPdfHtml(entries, weekLabel, totalHours, note);
+    const archiveResult = await archiveCurrentEntries(entries, totalHours, weekLabel, note, keepCurrentView);
 
-  if (archiveResult.warning) {
-    alert(archiveResult.warning);
+    if (archiveResult.warning) alert(archiveResult.warning);
+    if (archiveResult.success) await sendTimesheetEmail(subject, body, weekLabel, pdfHtml);
+  } catch (error) {
+    alert("This timesheet could not finish submitting. Refresh Timesheets to check its status.");
+  } finally {
+    isSubmittingTimesheetWeek = false;
+    renderLastWeekSubmitBanner();
   }
-
-  await sendTimesheetEmail(subject, body, weekLabel, pdfHtml);
 }
 
 function buildTimesheetEmailBody(entries, weekLabel, totalHours, note) {
@@ -3825,7 +3879,7 @@ function makeSafeEmailFileName(value) {
     .replace(/^-|-$/g, "");
 }
 
-async function archiveCurrentEntries(entries, totalHours, weekLabel, note) {
+async function archiveCurrentEntries(entries, totalHours, weekLabel, note, keepCurrentView) {
   const archiveWeekStart = entries.length
     ? String(entries[0].weekStartValue || entries[0].week_start || getSelectedWeekStartValue())
     : getSelectedWeekStartValue();
@@ -3851,7 +3905,7 @@ async function archiveCurrentEntries(entries, totalHours, weekLabel, note) {
       });
 
     if (insertError) {
-      warning = "The email will open, but this week could not be saved online to Previous Weeks. It was saved on this phone/browser only.";
+      return { success: false, warning: "This week could not be saved online. Your entries are still available. Please try again." };
     } else {
       const { data: archives, error: archiveError } = await supabaseClient
         .from("previous_timesheet_weeks")
@@ -3888,7 +3942,7 @@ async function archiveCurrentEntries(entries, totalHours, weekLabel, note) {
       .eq("week_start", archiveWeekStart);
 
     if (deleteError) {
-      warning = warning || "The email will open, but the current week could not be reset online. Please refresh and use Clear My Entries if the entries still show.";
+      warning = warning || "The timesheet was saved, but the submitted week’s live entries could not be cleared.";
     }
   }
 
@@ -3898,11 +3952,13 @@ async function archiveCurrentEntries(entries, totalHours, weekLabel, note) {
     return String(entry.weekStartValue || entry.week_start || "") !== archiveWeekStart;
   });
   saveFallbackTimesheets(mergeFallbackTimesheets(memoryTimesheets));
-  clearEditMode();
-  resetTimeEntryFields();
-  entriesTab = "previous";
-  document.getElementById("currentTabButton").classList.remove("active-tab");
-  document.getElementById("previousTabButton").classList.add("active-tab");
+  if (!keepCurrentView) {
+    clearEditMode();
+    resetTimeEntryFields();
+    entriesTab = "previous";
+    document.getElementById("currentTabButton").classList.remove("active-tab");
+    document.getElementById("previousTabButton").classList.add("active-tab");
+  }
   render();
   updateJobSuggestions();
   return {
@@ -4198,14 +4254,14 @@ function updateHolidayEntryTypeAvailability() {
   }
 }
 
-function shouldShowEntryInCurrentWeekView(entry) {
+function shouldShowEntryInCurrentWeekView(entry, weekStart) {
   if (getEntryType(entry) !== "civic_holiday") {
     return true;
   }
 
   const entryWeekStart = entry.weekStartValue || entry.week_start || "";
   return Boolean(entryWeekStart) &&
-    entryWeekStart === getSelectedWeekStartValue() &&
+    entryWeekStart === weekStart &&
     selectedWeekHasOntarioHoliday(entryWeekStart);
 }
 
@@ -4298,7 +4354,7 @@ async function addOntarioHolidayEntriesForWeek(weekStartValue, selectedDay) {
   return addedCount;
 }
 
-function getMissingMandatoryWeekdays(entries) {
+function getMissingMandatoryWeekdays(entries, weekStart = getSelectedWeekStartValue()) {
   const coveredDays = new Set(
     entries
       .filter(function(entry) {
@@ -4309,7 +4365,6 @@ function getMissingMandatoryWeekdays(entries) {
       })
   );
 
-  const weekStart = getSelectedWeekStartValue();
   return getWeekdayNames().filter(function(day, index) {
     const date = makeLocalDate(weekStart);
     date.setDate(date.getDate() + index + 1);
@@ -4927,6 +4982,7 @@ function escapeHtml(value) {
 function render() {
   renderTimesheetCalendar();
   renderWeekSubmitBanner();
+  renderLastWeekSubmitBanner();
 
   if (entriesTab === "previous") {
     renderPreviousWeeks();
@@ -5011,6 +5067,8 @@ async function startTimesheetPage() {
   render();
   loadActiveJobs();
   await loadTimesheetsFromSupabase();
+  lastWeekDataLoaded = true;
+  renderLastWeekSubmitBanner();
   renderTimesheetCalendar();
 }
 
