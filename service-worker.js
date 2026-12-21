@@ -1,4 +1,4 @@
-const JGC_RELEASE_ID = "1125";
+const JGC_RELEASE_ID = "1126";
 const JGC_CACHE_PREFIX = "jgc-portal-v";
 const JGC_CACHE_NAME = JGC_CACHE_PREFIX + JGC_RELEASE_ID;
 const JGC_APP_SHELL = [
@@ -136,7 +136,7 @@ const JGC_APP_SHELL = [
   "./schedule-design-system.css?v=10",
   "./schedule-ui.js?v=3",
   "./work-orders-design-system.css?v=5",
-  "./work-order-paper.css?v=2",
+  "./work-order-paper.css?v=3",
   "./work-order-paper.js?v=1",
   "./work-order-pdf-branding.js?v=1",
   "./vacation-design-system.css?v=2",

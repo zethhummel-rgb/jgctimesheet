@@ -47,7 +47,41 @@
 .work-orders-page .wo-labour-controls summary::-webkit-details-marker { display: none; }
 .work-orders-page .wo-labour-controls summary::before { content: '+'; margin-right: 8px; }
 .work-orders-page .wo-labour-controls details[open] > summary::before { content: '−'; }
-.work-orders-page .wo-labour-controls .employee-picker { margin-top: 12px; }
+.work-orders-page .wo-labour-controls .employee-picker {
+  margin-top: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(244px, 100%), 1fr));
+}
+.work-orders-page .wo-labour-controls summary { max-width: 100%; box-sizing: border-box; }
+.work-orders-page #crewCount {
+  margin-left: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--jgc-color-success) 12%, var(--jgc-color-surface));
+  color: var(--jgc-color-success);
+  font-size: var(--jgc-font-size-xs);
+}
+.work-orders-page #employeePicker .employee-check {
+  min-height: 46px;
+  margin: 0;
+  box-sizing: border-box;
+}
+.work-orders-page #employeePicker .employee-check span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.work-orders-page #employeePicker .wo-time-match {
+  background: color-mix(in srgb, var(--jgc-color-success) 12%, var(--jgc-color-surface));
+  border-color: var(--jgc-color-success);
+  box-shadow: inset 3px 0 var(--jgc-color-success);
+  font-weight: 700;
+}
+.work-orders-page .wo-time-badge {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--jgc-font-size-xs);
+  font-weight: 700;
+  color: var(--jgc-color-success);
+}
 .work-orders-page .wo-paper .form-section.collapsible { margin-top: 10px; border-radius: 5px; padding: 0; background: var(--jgc-color-surface-soft); }
 .work-orders-page .wo-paper .form-section-header { padding: 14px; gap: 12px; min-height: 56px; color: var(--jgc-color-text); }
 .work-orders-page .wo-paper .form-section-header h3 { font-size: 14px; }

@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.json?v=7">
 <link rel="stylesheet" href="jgc-design-system.css?v=14" data-jgc-design-system="14">
 <link rel="stylesheet" href="work-orders-design-system.css?v=5">
-<link rel="stylesheet" href="work-order-paper.css?v=2">
+<link rel="stylesheet" href="work-order-paper.css?v=3">
 </head>
 <body class="work-orders-page jgc-page jgc-system-page">
 <main class="page jgc-page-shell jgc-page-shell--wide">
@@ -116,8 +116,8 @@
         <h3>Labour</h3>
         <div id="labourPreview" class="small">Select employees to preview labour.</div>
         <div class="wo-labour-controls">
-          <details><summary>Choose employees</summary>
-            <p class="small">Hours come from each employee’s timesheet for this job and work date.</p>
+          <details><summary>Choose employees<span id="crewCount" hidden></span></summary>
+            <p class="small" id="crewStatus" role="status">Choose a job and date to see who logged time.</p>
             <div id="employeePicker" class="employee-picker small">Loading employees...</div>
           </details>
           <div id="savedEmployeeLabour" hidden>
@@ -337,6 +337,7 @@ let travelRows = [];
 let employees = [];
 let profileEmployees = [];
 let timesheetEntries = [];
+let crewLookup = { key: "", ids: new Set() };
 let editingWorkOrderId = "";
 let workOrderManagementView = "active";
 let currentWorkOrderSubmitInFlight = false;
@@ -1049,6 +1050,7 @@ function renderEmployeePicker(selectedKeys) {
       <label class="employee-check">
         <input type="checkbox" data-employee-id="${escapeHtml(employee.id || "")}" data-profile-id="${escapeHtml(employee.profile_id || "")}" data-worker-key="${escapeHtml(key)}" data-employee-name="${escapeHtml(employee.display_name || employee.email || key || "")}" ${selected.has(key) ? "checked" : ""} onchange="renderLabourPreview()">
         <span>${escapeHtml(employee.display_name || employee.email || "")}</span>
+        <small class="wo-time-badge" hidden>Time logged</small>
       </label>
     `;
   };
@@ -1056,6 +1058,52 @@ function renderEmployeePicker(selectedKeys) {
   picker.innerHTML = active.length ? active.map(renderEmployee).join("") : "No approved employees found.";
   savedLabour.hidden = saved.length === 0;
   savedPicker.innerHTML = saved.map(renderEmployee).join("");
+  showCrewMatches();
+}
+
+// A highlight is a suggestion only. Leave checkboxes, saved labour and hours untouched.
+function showCrewMatches() {
+  let count = 0;
+  document.querySelectorAll("#employeePicker .employee-check").forEach((label) => {
+    const matched = crewLookup.ids.has(label.querySelector("input").dataset.employeeId);
+    label.classList.toggle("wo-time-match", matched);
+    label.querySelector(".wo-time-badge").hidden = !matched;
+    if (matched) count++;
+  });
+  const badge = document.getElementById("crewCount");
+  badge.hidden = !count;
+  badge.textContent = count ? count + " logged time" : "";
+  document.getElementById("crewStatus").textContent = crewLookup.message ||
+    (!crewLookup.key ? "Choose a job and date to see who logged time."
+      : count ? "Highlighted employees logged time for this job and date. Tick the names to add them."
+        : "No matching time logged yet. You can still select employees.");
+}
+
+async function updateCrewMatches(force = false) {
+  const jobId = document.getElementById("woJob").value;
+  const date = document.getElementById("woDate").value;
+  const key = jobId && date && !isWorkOrderViewOnly ? jobId + ":" + date : "";
+  if (!force && key === crewLookup.key) return;
+
+  const request = { key, ids: new Set(), message: key ? "Checking timesheets…" : "" };
+  crewLookup = request;
+  showCrewMatches();
+  if (!key) return;
+  try {
+    const { data, error } = await supabaseClient.rpc("work_order_timesheet_crew", {
+      p_job_id: jobId, p_work_date: date
+    });
+    if (error || !Array.isArray(data)) throw error || new Error("Crew unavailable");
+    request.ids = new Set(data.map(row => row.worker_id));
+    request.message = "";
+  } catch {
+    request.message = "Couldn’t check the crew. Select employees manually or refresh timesheet hours.";
+  }
+  // A change of job or date (including switching back) supersedes any pending response.
+  if (crewLookup === request) {
+    showCrewMatches();
+    renderLabourTable();
+  }
 }
 
 function collectSelectedEmployees() {
@@ -1218,6 +1266,17 @@ function buildLabourPreviewRows() {
 }
 
 function renderLabourPreview() {
+  void updateCrewMatches();
+  renderLabourTable();
+}
+
+function labourPreviewDetail(row) {
+  if (row.complete) return row.notes || (row.manual ? "Entered on this WO" : "Same job & date");
+  if (row.manual) return "Missing hours";
+  return crewLookup.ids.has(row.employee_id) ? "Time logged · hours not shown" : "Missing timesheet";
+}
+
+function renderLabourTable() {
   const panel = document.getElementById("labourPreview");
   const rows = buildLabourPreviewRows();
 
@@ -1235,7 +1294,7 @@ function renderLabourPreview() {
       <thead><tr><th>Employee</th><th>Labour</th><th>Hours</th></tr></thead>
       <tbody>${rows.map((row) => `
         <tr><td>${escapeHtml(row.employee_name)}</td>
-          <td>${row.manual ? "Manual hours" : "Timesheet"}<small>${row.complete ? escapeHtml(row.notes || (row.manual ? "Entered on this WO" : "Same job & date")) : (row.manual ? "Missing hours" : "Missing timesheet")}</small></td>
+          <td>${row.manual ? "Manual hours" : "Timesheet"}<small>${escapeHtml(labourPreviewDetail(row))}</small></td>
           <td>${row.complete ? row.hours.toFixed(2) : "—"}</td></tr>
       `).join("")}</tbody>
       <tfoot><tr><td colspan="2">Total labour<small>${completeCount} / ${rows.length} entries complete${labourComplete ? "" : " · awaiting hours"}</small></td><td>${totalHours.toFixed(2)}</td></tr></tfoot>
@@ -1283,12 +1342,8 @@ function rebuildEmployeeDirectory(includeSelectedKeys) {
 
 async function refreshLabourPreview() {
   setFormStatus("Refreshing labour from timesheets...");
-  const selectedKeys = collectSelectedEmployees().map((row) => row.worker_key);
-  await loadTimesheetEntries();
-  rebuildEmployeeDirectory(selectedKeys);
-  renderEmployeePicker(selectedKeys);
-  renderLabourPreview();
-  setFormStatus("Labour match refreshed.");
+  await Promise.all([loadTimesheetEntries(), updateCrewMatches(true)]);
+  setFormStatus(crewLookup.message || "Labour match refreshed.", Boolean(crewLookup.message));
 }
 
 function addPoRow(po) {
@@ -2949,7 +3004,7 @@ async function refreshOpenWorkOrderLabourRows() {
 
 async function refreshWorkOrders() {
   setFormStatus("Refreshing Work Orders...");
-  await Promise.all([loadWorkOrders(false), loadTimesheetEntries()]);
+  await Promise.all([loadWorkOrders(false), loadTimesheetEntries(), updateCrewMatches(true)]);
   await loadEmployees();
   await refreshOpenWorkOrderLabourRows();
   await autoSubmitReadyWorkOrders();
