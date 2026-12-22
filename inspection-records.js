@@ -297,7 +297,7 @@ async function resolveInspectionJobContext(fields) {
 
 function getInspectionDate(fields) {
     const dateField = fields.find((field) => /date/i.test(field.label) && field.value);
-    return dateField ? dateField.value : new Date().toISOString().slice(0, 10);
+    return dateField ? dateField.value : jgcTorontoDate();
 }
 
 function getInspectionFieldValue(fields, labelPattern) {

@@ -407,7 +407,7 @@ function safetyAckIsSameDate(recordDate) {
         return true;
     }
 
-    return String(recordDate).slice(0, 10) === new Date().toISOString().slice(0, 10);
+    return String(recordDate).slice(0, 10) === jgcTorontoDate();
 }
 
 async function safetyAckSubmitSignature(client, config) {

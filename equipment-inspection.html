@@ -103,6 +103,7 @@
 
 <script src="vendor/supabase-js.min.js?v=1" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';"></script>
 <script src="common.js?v=84"></script>
+<script src="portal-date.js?v=1"></script>
 <script>
 const QR_PARAMS = new URLSearchParams(window.location.search);
 const QR_TOKEN = (QR_PARAMS.get("token") || "").trim();
@@ -222,7 +223,7 @@ function setStatus(message, isError) {
 }
 
 function todayString() {
-    return new Date().toISOString().slice(0, 10);
+    return jgcTorontoDate();
 }
 
 function formatTimestamp(value) {

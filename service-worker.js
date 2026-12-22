@@ -1,4 +1,4 @@
-const JGC_RELEASE_ID = "1127";
+const JGC_RELEASE_ID = "1128";
 const JGC_CACHE_PREFIX = "jgc-portal-v";
 const JGC_CACHE_NAME = JGC_CACHE_PREFIX + JGC_RELEASE_ID;
 const JGC_APP_SHELL = [
@@ -150,6 +150,7 @@ const JGC_APP_SHELL = [
   "./acknowledgement-design-system.css?v=3",
   "./login-design-system.css?v=12",
   "./common.js?v=84",
+  "./portal-date.js?v=1",
   "./certificate-renewals.js?v=2",
   "./admin-global-search.js?v=11",
   "./accounting-workbook.js?v=9",
@@ -174,8 +175,8 @@ const JGC_APP_SHELL = [
   "./admin-employee-profile.js?v=1",
   "./admin-work-orders.js?v=6",
   "./admin-equipment.js?v=2",
-  "./admin-timesheets.js?v=14",
-  "./admin-summary.js?v=14",
+  "./admin-timesheets.js?v=15",
+  "./admin-summary.js?v=15",
   "./admin-core.js?v=10",
   "./diagnostics-admin.css?v=2",
   "./diagnostics-admin.js?v=2",
@@ -188,7 +189,7 @@ const JGC_APP_SHELL = [
   "./work-order-digital-pos.js?v=4",
   "./safety-signature-pad.css?v=4",
   "./safety-signature-pad.js?v=4",
-  "./safety-acknowledgements.js?v=9",
+  "./safety-acknowledgements.js?v=10",
   "./jsa-pdf.js?v=6",
   "./field-calculator.css?v=18",
   "./calculator-engine.js?v=25",
@@ -196,7 +197,7 @@ const JGC_APP_SHELL = [
   "./field-calculator.js?v=32",
   "./auth.js?v=10",
   "./login-session.js?v=2",
-  "./inspection-records.js?v=18",
+  "./inspection-records.js?v=19",
   "./specialty-inspection-pdf.js?v=1",
   "./inspection-mobile.css?v=3",
   "./inspection-mobile.js?v=8",
@@ -216,24 +217,24 @@ const JGC_APP_SHELL = [
   "./icon-180.png?v=4",
   "./icon-192.png?v=4",
   "./icon-512.png?v=4",
-  "./estimating/assets/browser-DZy0fc4v.js",
+  "./estimating/assets/browser-OM-w9fXu.js",
   "./estimating/assets/document-worker-7DHaJ7ig.js",
-  "./estimating/assets/drawing-pdf-DfdCzfox.js",
-  "./estimating/assets/es-DeTnLnLo.js",
-  "./estimating/assets/index-DOckjzpo.js",
+  "./estimating/assets/drawing-pdf-3TB3pVod.js",
+  "./estimating/assets/es-C-aVHPxH.js",
+  "./estimating/assets/index-CbjOOeiE.js",
   "./estimating/assets/index-De03T8U_.css",
-  "./estimating/assets/job-accounting-workbook-DXQwGXWh.js",
-  "./estimating/assets/job-schedule-pdf-Y9XcY_v8.js",
-  "./estimating/assets/job-warranty-pdf-BHB0lCH2.js",
+  "./estimating/assets/job-accounting-workbook-CkWmtE1T.js",
+  "./estimating/assets/job-schedule-pdf-kNgJbZo8.js",
+  "./estimating/assets/job-warranty-pdf-Dm70lM6b.js",
+  "./estimating/assets/pdf-8AQ-GVaG.js",
   "./estimating/assets/pdf-Bs__3tTL.js",
-  "./estimating/assets/pdf-WwRUGpjD.js",
-  "./estimating/assets/proposal-pdf-3S0GEFyt.js",
-  "./estimating/assets/purchase-order-pdf-3j0KBTjM.js",
-  "./estimating/assets/quote-backup-pdf-D2468UPz.js",
-  "./estimating/assets/rfi-pdf-CTtFuw2B.js",
-  "./estimating/assets/shop-drawing-transmittal-pdf-B3fR_Qn2.js",
-  "./estimating/assets/shop-drawing-workbook-BFUzCw4C.js",
-  "./estimating/assets/src-Iz7-mYGx.js"
+  "./estimating/assets/proposal-pdf-CQIV2Moi.js",
+  "./estimating/assets/purchase-order-pdf-BmVGwPER.js",
+  "./estimating/assets/quote-backup-pdf-BXkuwkMh.js",
+  "./estimating/assets/rfi-pdf-B8Ahe3T9.js",
+  "./estimating/assets/shop-drawing-transmittal-pdf-DeZI_FU3.js",
+  "./estimating/assets/shop-drawing-workbook-WrySzzXg.js",
+  "./estimating/assets/src-CNzYjEjF.js"
 ];
 
 function isJgcCacheableResponse(response) {

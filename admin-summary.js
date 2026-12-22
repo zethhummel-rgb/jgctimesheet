@@ -1,6 +1,6 @@
 let estimatorSearchRecords = [];
 function getLocalDateValue(date) {
-    return date.toISOString().slice(0, 10);
+    return jgcTorontoDate(date);
 }
 
 function isSameLocalDay(value, dateValue) {
@@ -872,10 +872,9 @@ function countPendingAccounts() {
 }
 
 function getCurrentWeekStartForSummary() {
-    const now = new Date();
+    const now = new Date(jgcTorontoDate() + "T12:00:00Z");
     const sunday = new Date(now);
-    sunday.setDate(now.getDate() - now.getDay());
-    sunday.setHours(0, 0, 0, 0);
+    sunday.setUTCDate(now.getUTCDate() - now.getUTCDay());
     return sunday.toISOString().slice(0, 10);
 }
 

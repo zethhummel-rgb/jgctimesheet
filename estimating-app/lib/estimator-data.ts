@@ -469,6 +469,7 @@ export interface AppSettings {
   taxRate: number;
   quotePrefix: string;
   nextQuoteNumber: number;
+  nextQuoteNumbersByYear?: Record<string, number>;
   defaultValidityDays: number;
   defaultProposalStyle?: ProposalStyle;
   defaultProposalTaxDisplay?: ProposalTaxDisplay;

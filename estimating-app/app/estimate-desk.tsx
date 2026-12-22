@@ -1,3 +1,4 @@
+import { torontoDate } from "../lib/toronto-date";
 import { closedJobDate } from "../lib/job-accounting-export";
 import { JobProgressBilling, requestProgressBilling } from "./job-progress-billing";
 import { JobDrawings } from "./job-drawings";
@@ -80,7 +81,7 @@ import {
 } from "../lib/estimator-data";
 import { proposalCostBreakdownLineOptions, proposalCostBreakdownRows, selectedProposalCostBreakdownCategories, selectedProposalCostBreakdownLineIds } from "../lib/proposal-cost-breakdown";
 import { mergeConcurrentEstimatorState, sameQuoteContent, sameWorkspaceContent } from "../lib/estimator-state-sync";
-import { nextAvailableQuoteNumber } from "../lib/quote-numbering";
+import { nextAvailableQuoteNumber, quoteCounter, withQuoteCounter } from "../lib/quote-numbering";
 import { nextSubcontractPurchaseOrderNumber } from "../lib/subcontract-po-numbering";
 import { purchaseOrderVendorAddress } from "../lib/purchase-order-vendor";
 import { DeskHeaderContext, DeskTile, useDeskHeader, useIsPhone, type DeskHeader } from "./desk-shell";
@@ -343,7 +344,7 @@ function isUntouchedDraftQuote(quote: Quote, state: AppState) {
     && !quote.acceptedBy
     && !quote.lostReason
     && (!quote.ownerName || quote.preparedBy === quote.ownerName)
-    && quote.quoteDate === quote.createdAt?.slice(0, 10)
+    && quote.quoteDate === torontoDate(new Date(quote.createdAt))
     && Number.isFinite(Date.parse(quote.quoteDate))
     && Number.isFinite(state.settings.defaultValidityDays)
     && quote.validUntil === addDays(quote.quoteDate, state.settings.defaultValidityDays)
@@ -365,12 +366,13 @@ function removeUntouchedDraftQuote(state: AppState, quoteId: string) {
   const quote = state.quotes.find((item) => item.id === quoteId);
   if (!quote || !isUntouchedDraftQuote(quote, state)) return state;
   const sequence = quoteSequenceNumber(quote, state.settings.quotePrefix);
+  const year = quote.number.trim().split("-").at(-2)!;
   const shouldReuseNumber = sequence !== null
-    && state.settings.nextQuoteNumber === sequence + 1
+    && quoteCounter(state.settings, year) === sequence + 1
     && !state.quotes.some((item) => item.id !== quote.id && item.number === quote.number);
   return {
     ...state,
-    settings: shouldReuseNumber ? { ...state.settings, nextQuoteNumber: sequence } : state.settings,
+    settings: shouldReuseNumber ? withQuoteCounter(state.settings, year, sequence) : state.settings,
     quotes: state.quotes.filter((item) => item.id !== quoteId),
     activity: state.activity.filter((item) => item.quoteId !== quoteId),
   };
@@ -409,9 +411,7 @@ function internalPriceBookCode(name: string, items: PriceBookItem[]) {
   return `${base}-${suffix}`;
 }
 
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
+const today = torontoDate;
 
 function isChangeNotice(quote: Quote) {
   return quote.documentKind === "Change Notice";
@@ -449,8 +449,8 @@ function approvedChangeTotals(changes: readonly ApprovedChange[]) {
 }
 
 function addDays(date: string, days: number) {
-  const value = new Date(`${date}T12:00:00`);
-  value.setDate(value.getDate() + days);
+  const value = new Date(date + "T12:00:00Z");
+  value.setUTCDate(value.getUTCDate() + days);
   return value.toISOString().slice(0, 10);
 }
 
@@ -1572,6 +1572,7 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
     }
 
     const date = today();
+    const year = date.slice(0, 4);
     const allocation = nextAvailableQuoteNumber(state, date);
     const quote: Quote = {
       id: uid("quote"),
@@ -1626,7 +1627,7 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
       addActivity(
         {
           ...current,
-          settings: { ...current.settings, nextQuoteNumber: Math.max(current.settings.nextQuoteNumber, allocation.next) },
+          settings: withQuoteCounter(current.settings, year, Math.max(quoteCounter(current.settings, year), allocation.next)),
           quotes: [quote, ...current.quotes],
         },
         quote.id,
@@ -1660,6 +1661,7 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
 
   const duplicateQuote = (quote: Quote) => {
     const date = today();
+    const year = date.slice(0, 4);
     const allocation = nextAvailableQuoteNumber(state, date);
     const copy: Quote = {
       ...quote,
@@ -1670,6 +1672,8 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
       preparedBy: currentEstimator.name,
       ownerUserId: currentEstimator.id,
       ownerName: currentEstimator.name,
+      quoteDate: date,
+      validUntil: addDays(date, state.settings.defaultValidityDays),
       project: `${quote.project} — copy`,
       lines: quote.lines.map((line) => ({
         ...line,
@@ -1693,7 +1697,7 @@ export default function EstimateDesk({ currentEstimator = { id: "", name: "Zeth"
       addActivity(
         {
           ...current,
-          settings: { ...current.settings, nextQuoteNumber: Math.max(current.settings.nextQuoteNumber, allocation.next) },
+          settings: withQuoteCounter(current.settings, year, Math.max(quoteCounter(current.settings, year), allocation.next)),
           quotes: [copy, ...current.quotes],
         },
         copy.id,
@@ -7155,13 +7159,14 @@ function JobStatisticsPanel({ statistics, status, message, onRefresh }: {
 }
 
 function SettingsPage({ state, setState }: { state: AppState; setState: React.Dispatch<React.SetStateAction<AppState>> }) {
+  const numberingYear = today().slice(0, 4);
   const update = <K extends keyof AppState["settings"]>(key: K, value: AppState["settings"][K]) => setState((current) => ({ ...current, settings: { ...current.settings, [key]: value } }));
   return (
     <div className="page-stack settings-page">
       <PageHeading title="Settings" description="Company defaults for new quotes. Existing quotes keep their own pricing snapshot." />
       <div className="settings-grid">
         <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">COMPANY</span><h2>Proposal identity</h2></div></div><div className="form-grid two-column"><label className="field full"><span>Company name</span><input value={state.settings.companyName} onChange={(event) => update("companyName", event.target.value)} /></label><label className="field full"><span>Application name</span><input value={state.settings.appName} onChange={(event) => update("appName", event.target.value)} /></label><label className="field"><span>Phone</span><input value={formatPhoneNumber(state.settings.companyPhone ?? "(613) 932-1293")} inputMode="numeric" autoComplete="tel" maxLength={14} onChange={(event) => update("companyPhone", formatPhoneNumber(event.target.value))} /></label><label className="field"><span>Fax</span><input value={state.settings.companyFax ?? "(613) 937-3656"} onChange={(event) => update("companyFax", event.target.value)} /></label><label className="field full"><span>Street address</span><input value={state.settings.companyAddress ?? "830 Campbell St. Unit 3"} onChange={(event) => update("companyAddress", event.target.value)} /></label><label className="field"><span>City</span><input value={state.settings.companyCity ?? "Cornwall, Ontario"} onChange={(event) => update("companyCity", event.target.value)} /></label><label className="field"><span>Postal code</span><input value={state.settings.companyPostalCode ?? "K6H 6L7"} onChange={(event) => update("companyPostalCode", event.target.value)} /></label><label className="field full"><span>Fallback proposal signatory</span><input value={state.settings.signatoryName ?? "Zeth Hummel"} onChange={(event) => update("signatoryName", event.target.value)} /><small>Used only when an older quote has no saved preparer.</small></label><label className="field full"><span>Proposal introduction</span><textarea rows={4} value={state.settings.proposalIntro} onChange={(event) => update("proposalIntro", event.target.value)} /></label><label className="field full"><span>Default proposal terms</span><textarea rows={5} value={state.settings.proposalTerms} onChange={(event) => update("proposalTerms", event.target.value)} /></label></div></section>
-        <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">NEW QUOTE DEFAULTS</span><h2>Pricing and numbering</h2></div></div><div className="form-grid two-column"><label className="field"><span>Quote prefix</span><input value={state.settings.quotePrefix} onChange={(event) => update("quotePrefix", event.target.value)} /></label><label className="field"><span>Next number</span><ClearableNumberInput min="1" value={state.settings.nextQuoteNumber} emptyValue={1} normalizeValue={(value) => Math.max(1, Math.round(value))} onValueChange={(value) => update("nextQuoteNumber", value ?? 1)} /></label><label className="field"><span>Default markup</span><div className="input-suffix"><ClearableNumberInput value={state.settings.defaultMarkup * 100} onValueChange={(value) => update("defaultMarkup", (value ?? 0) / 100)} /><span>%</span></div></label><label className="field"><span>Target margin</span><div className="input-suffix"><ClearableNumberInput value={state.settings.targetMargin * 100} onValueChange={(value) => update("targetMargin", (value ?? 0) / 100)} /><span>%</span></div></label><label className="field"><span>Tax name</span><input value={state.settings.taxName} onChange={(event) => update("taxName", event.target.value)} /></label><label className="field"><span>Tax rate</span><div className="input-suffix"><ClearableNumberInput value={state.settings.taxRate * 100} onValueChange={(value) => update("taxRate", (value ?? 0) / 100)} /><span>%</span></div></label><label className="field"><span>Default validity</span><div className="input-suffix"><ClearableNumberInput min="1" value={state.settings.defaultValidityDays} emptyValue={1} normalizeValue={(value) => Math.max(1, Math.round(value))} onValueChange={(value) => update("defaultValidityDays", value ?? 1)} /><span>days</span></div></label></div><div className="settings-note"><strong>Customer proposals always use JGC Classic lump-sum pricing with HST extra.</strong><p>These defaults apply only to newly created quotes. Finished and accepted pricing does not change when workspace defaults are updated.</p></div></section>
+        <section className="panel form-panel"><div className="panel-heading"><div><span className="eyebrow">NEW QUOTE DEFAULTS</span><h2>Pricing and numbering</h2></div></div><div className="form-grid two-column"><label className="field"><span>Quote prefix</span><input value={state.settings.quotePrefix} onChange={(event) => update("quotePrefix", event.target.value)} /></label><label className="field"><span>Next number ({numberingYear})</span><ClearableNumberInput min="1" value={quoteCounter(state.settings, numberingYear)} emptyValue={1} normalizeValue={(value) => Math.max(1, Math.round(value))} onValueChange={(value) => setState(current => ({ ...current, settings: withQuoteCounter(current.settings, numberingYear, value ?? 1) }))} /></label><label className="field"><span>Default markup</span><div className="input-suffix"><ClearableNumberInput value={state.settings.defaultMarkup * 100} onValueChange={(value) => update("defaultMarkup", (value ?? 0) / 100)} /><span>%</span></div></label><label className="field"><span>Target margin</span><div className="input-suffix"><ClearableNumberInput value={state.settings.targetMargin * 100} onValueChange={(value) => update("targetMargin", (value ?? 0) / 100)} /><span>%</span></div></label><label className="field"><span>Tax name</span><input value={state.settings.taxName} onChange={(event) => update("taxName", event.target.value)} /></label><label className="field"><span>Tax rate</span><div className="input-suffix"><ClearableNumberInput value={state.settings.taxRate * 100} onValueChange={(value) => update("taxRate", (value ?? 0) / 100)} /><span>%</span></div></label><label className="field"><span>Default validity</span><div className="input-suffix"><ClearableNumberInput min="1" value={state.settings.defaultValidityDays} emptyValue={1} normalizeValue={(value) => Math.max(1, Math.round(value))} onValueChange={(value) => update("defaultValidityDays", value ?? 1)} /><span>days</span></div></label></div><div className="settings-note"><strong>Customer proposals always use JGC Classic lump-sum pricing with HST extra.</strong><p>These defaults apply only to newly created quotes. Finished and accepted pricing does not change when workspace defaults are updated.</p></div></section>
         <section className="panel full-span architecture-card"><div><span className="architecture-icon">↗</span><div><span className="eyebrow">PORTAL CONNECTION</span><h2>Shared job list, separate estimating workspace</h2><p>Quotes and estimate costs stay here. Official job numbers and active/archive status come from the JGC Portal.</p></div></div><div className="architecture-status"><span>Current connection</span><strong>Connected</strong></div></section>
       </div>
     </div>

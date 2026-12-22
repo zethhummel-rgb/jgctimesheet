@@ -95,6 +95,12 @@ function mergeValue(path: string, base: MergeValue, local: MergeValue, remote: M
   if (same(local, base)) return remote;
   if (same(remote, base)) return local;
 
+  // The first two drafts of a year can arrive from different estimators.
+  // Merge counters independently, then reconcile any duplicate draft numbers.
+  if (path === "settings.nextQuoteNumbersByYear" && isPlainRecord(local) && isPlainRecord(remote)) {
+    return Object.fromEntries([...new Set([...Object.keys(local), ...Object.keys(remote)])].map(year =>
+      [year, Math.max(Number(local[year] ?? 1), Number(remote[year] ?? 1))]));
+  }
   if (path === "settings.nextQuoteNumber" && typeof local === "number" && typeof remote === "number") {
     return Math.max(local, remote);
   }

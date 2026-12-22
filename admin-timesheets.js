@@ -1692,7 +1692,7 @@ function notifyOlderTimesheetEntries(olderRows, olderWorkerCount) {
         return;
     }
 
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const todayKey = jgcTorontoDate();
     const workerNames = Array.from(new Set(olderRows.map((row) => row.worker || "Unknown Worker"))).sort();
     const notificationKey = "older-live:" + todayKey + ":" + workerNames.join("|");
 

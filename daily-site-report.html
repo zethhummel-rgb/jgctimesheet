@@ -86,6 +86,7 @@
 
 <script src="vendor/supabase-js.min.js?v=1" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';"></script>
 <script src="common.js?v=84"></script>
+<script src="portal-date.js?v=1"></script>
 <script src="job-board-context.js?v=2"></script>
 <script>
 const DAILY_REPORT_EMAIL_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzPILTnOSzQcCkA6y5vSLxCH6i05Y2-ZHZAk09Und0YKiXZOYMppV4fvW3G6EgqOIZi/exec";
@@ -99,7 +100,7 @@ let selectedPhotoData = [];
 let loadedDailyReport = null;
 
 document.getElementById("userBar").textContent = "Signed in as: " + (worker.display || worker.key);
-document.getElementById("reportDate").value = new Date().toISOString().slice(0, 10);
+document.getElementById("reportDate").value = jgcTorontoDate();
 
 if (activeDailyReportId) {
     loadDailySiteReport();
