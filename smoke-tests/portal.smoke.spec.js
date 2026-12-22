@@ -6432,3 +6432,27 @@ test('Dashboard certificate popup lists all matches and refreshes safely while o
  mode='failed';await page.evaluate(()=>window.dispatchEvent(new Event('online')));await expect(dialog).toContainText('Could not load certificates');await expect(dialog.locator('li')).toHaveCount(0);
  mode='empty';await page.evaluate(()=>window.dispatchEvent(new Event('online')));await expect(dialog).toContainText('No certificates expire in the next 30 days.');await expect(dialog).not.toContainText('Worker 11');await dialog.getByRole('button',{name:'Close',exact:true}).click();await card.locator('a.dashboard-metric').click();await expect(dialog).toContainText('Expiring within 30 days (0)');
 });
+
+test("Toronto business dates stay on December 31 through the evening", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2027-01-01T04:59:59Z"));
+  await installAuthenticatedPortalState(page);
+  await mockPortalServices(page);
+  for (const form of ["daily-site-report", "incident-report", "toolbox-talks", "confined-space-permit", "excavation-permit"]) {
+    await page.goto("/" + form + ".html");
+    await expect(page.locator("#reportDate, #permitDate")).toHaveValue("2026-12-31");
+  }
+  await page.goto("/equipment-inspection.html");
+  for (const [utc, expected] of [
+    ["2027-01-01T00:00:00Z","2026-12-31"], ["2027-01-01T04:59:59Z","2026-12-31"],
+    ["2027-01-01T05:00:00Z","2027-01-01"], ["2027-07-01T03:59:59Z","2027-06-30"],
+    ["2027-07-01T04:00:00Z","2027-07-01"],
+  ]) {
+    await page.clock.setFixedTime(new Date(utc));
+    expect(await page.evaluate(() => todayString())).toBe(expected);
+  }
+  await page.clock.setFixedTime(new Date("2027-01-01T04:59:59Z"));
+  await page.goto("/jsa.html");
+  expect(await page.evaluate(() => [getInspectionDate([]), safetyAckIsSameDate("2026-12-31")])).toEqual(["2026-12-31", true]);
+  await page.clock.setFixedTime(new Date("2027-01-01T05:00:00Z"));
+  expect(await page.evaluate(() => [getInspectionDate([]), safetyAckIsSameDate("2026-12-31")])).toEqual(["2027-01-01", false]);
+});

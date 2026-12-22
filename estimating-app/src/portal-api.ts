@@ -1,3 +1,4 @@
+import { torontoDate } from "../lib/toronto-date";
 import { jobProgressBillingResponse } from "./job-progress-billing-api";
 import { rfiPersistenceError } from "../lib/rfi-workflow";
 import { schedulePersistenceError } from "../lib/job-schedule";
@@ -1148,7 +1149,7 @@ async function createManualSupplierItem(client: any, request: Request) {
   const body = await request.json() as Record<string, any>;
   const productName = String(body.productName ?? "").trim();
   const normalizedName = normalizeMaterialName(productName);
-  const effectiveDate = String(body.effectiveDate ?? "").trim() || new Date().toISOString().slice(0, 10);
+  const effectiveDate = String(body.effectiveDate ?? "").trim() || torontoDate();
   const supplierName = String(body.supplierName ?? "").trim() || "Manual entry";
   const supplierId = "manual-jgc";
   const normalizedSku = `name:${normalizedName}`;

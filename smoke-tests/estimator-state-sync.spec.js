@@ -126,3 +126,30 @@ test("subcontract POs use job suffixes and resolve concurrent creation without c
   const result = resolve(base, incoming);
   expect(result.jobs[0].purchaseOrders.map(po => po.number)).toEqual(["26142", "26142-001", "26142-002", "26142-003"]);
 });
+
+test("annual proposal counters survive concurrent New Year drafts and late December syncs", () => {
+  const { mergeConcurrentEstimatorState: merge } = loadEstimatorHelper("estimator-state-sync");
+  const { nextAvailableQuoteNumber: allocate, withQuoteCounter, resolveNewDraftQuoteNumbers: reconcile } = loadEstimatorHelper("quote-numbering");
+  const base = state();
+  base.settings = { quotePrefix: "JGC-Q", nextQuoteNumber: 103 };
+  function draft(id, date) {
+    const result = structuredClone(base);
+    const { number, next } = allocate(result, date);
+    result.settings = withQuoteCounter(result.settings, date.slice(0, 4), next);
+    result.quotes.push({ id, number, status: "Draft", revisions: [] });
+    return result;
+  }
+  const december = draft("dec", "2026-12-31");
+  const january = draft("jan", "2027-01-01");
+  const other = draft("other", "2027-01-01");
+  expect(december.quotes.at(-1).number).toBe("JGC-Q-2026-0103");
+  expect(january.quotes.at(-1).number).toBe("JGC-Q-2027-001");
+  const first = reconcile(january, merge(base, other, january).state);
+  expect(first.quotes.find(q => q.id === "jan").number).toBe("JGC-Q-2027-001");
+  expect(first.quotes.find(q => q.id === "other").number).toBe("JGC-Q-2027-002");
+  const late = reconcile(first, merge(base, december, first).state);
+  expect(allocate(late, "2026-12-31").number).toBe("JGC-Q-2026-0104");
+  expect(allocate(late, "2027-01-02").number).toBe("JGC-Q-2027-003");
+  expect(allocate(late, "2028-01-01").number).toBe("JGC-Q-2028-001");
+  expect(allocate({ ...base, quotes: [{ number: "JGC-Q-2027-0001" }] }, "2027-01-01").number).toBe("JGC-Q-2027-002");
+});

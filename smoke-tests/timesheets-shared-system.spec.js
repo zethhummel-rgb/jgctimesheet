@@ -10,8 +10,7 @@ function base64Url(value) {
   return Buffer.from(JSON.stringify(value)).toString("base64url");
 }
 
-function createState() {
-  const now = Math.floor(Date.now() / 1000);
+function createState(now = Math.floor(Date.now() / 1000)) {
   const user = {
     id: "00000000-0000-4000-8000-000000000098",
     aud: "authenticated",
@@ -47,7 +46,7 @@ function createState() {
 }
 
 async function installState(page, jobs = [], theme = null) {
-  const state = createState();
+  const state = createState(await page.evaluate(() => Math.floor(Date.now() / 1000)));
   await page.addInitScript(({ state, ref, theme }) => {
     if (theme) {
       localStorage.setItem("jgcPortalTheme", theme);
@@ -452,11 +451,12 @@ for (const [theme, width] of [["light", 1280], ["dark", 390]]) {
   });
 }
 
-async function installLastWeekFixture(page, initialState = "ready", theme = null) {
-  await page.clock.setFixedTime(new Date("2026-12-07T16:00:00Z"));
+async function installLastWeekFixture(page, initialState = "ready", theme = null, lastWeekStart = "2026-11-29") {
+  const monday = new Date(lastWeekStart + "T16:00:00Z");
+  monday.setUTCDate(monday.getUTCDate() + 8);
+  await page.clock.setFixedTime(monday);
   await installState(page, [], theme);
   const worker = "timesheets style test";
-  const lastWeekStart = "2026-11-29";
   const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
   const lastWeek = days.map((day, index) => ({
     id: "last-" + index, worker_name: worker, week_start: lastWeekStart, week_end: "Dec 5, 2026",
@@ -465,7 +465,7 @@ async function installLastWeekFixture(page, initialState = "ready", theme = null
   }));
   const current = { ...lastWeek[0], id: "current-1", week_start: "2026-12-06", week_end: "Dec 12, 2026",
     job_name: "Current Week Job", job_number: "99002" };
-  const savedDays = initialState === "missing" ? 3 : initialState === "empty" ? 0 : 5;
+  const savedDays = initialState === "friday-off" ? 4 : initialState === "missing" ? 3 : initialState === "empty" ? 0 : 5;
   let live = lastWeek.slice(0, savedDays).concat(current);
   let archives = initialState === "submitted" ? [{
     id: "submitted-last-week", worker_name: worker, submitted_at: "2026-12-05T16:00:00Z",
@@ -599,4 +599,52 @@ test("Submit last week stays hidden while saved entries are loading", async ({pa
     resume();
   }
   await expect(page.locator("#lastWeekSubmitBanner")).toBeVisible();
+});
+
+for (const [week, name] of [["2026-12-20", "Christmas Day"], ["2026-12-27", "New Year's Day"]]) {
+  for (const worked of [false, true]) {
+    test(name + " submission with Friday " + (worked ? "worked" : "off"), async ({ page }) => {
+      const { calls } = await installLastWeekFixture(page, worked ? "ready" : "friday-off", null, week);
+      const button = page.locator("#submitLastWeekButton");
+      await expect(button).toBeEnabled();
+      if (!worked) await expect(page.locator("#lastWeekSubmitDetail")).toContainText(name);
+      const confirms = [];
+      page.on("dialog", async dialog => {
+        if (dialog.type() === "confirm") confirms.push(dialog.message());
+        await dialog.accept();
+      });
+      await button.click();
+      await expect.poll(() => calls.emails.length).toBe(1);
+      expect(calls.archives).toHaveLength(1);
+      const archived = calls.archives[0];
+      expect(archived.total_hours).toBe(worked ? 40 : 32);
+      const friday = archived.entries.filter(entry => entry.day === "Friday");
+      expect(friday).toHaveLength(1);
+      expect(friday[0].entryType).toBe(worked ? "work" : "civic_holiday");
+      if (worked) {
+        expect(Number(friday[0].hours)).toBe(8);
+        expect(confirms.join(" ")).not.toContain(name);
+      } else {
+        expect(friday[0].leaveNote).toBe(name);
+        expect(confirms.join(" ")).toContain(name);
+        expect(calls.emails[0].body).toContain("Civic Holiday");
+      }
+    });
+  }
+}
+
+test("New Year's Friday is available from Toronto midnight and never masks hours or another missing day", async ({ page }) => {
+  await installLastWeekFixture(page, "friday-off", null, "2026-12-27");
+  await page.clock.setFixedTime(new Date("2027-01-01T04:59:59Z"));
+  const preview = () => page.evaluate(() => {
+    const { holiday, entries } = weeklySubmission("2026-12-27");
+    return [holiday, getMissingMandatoryWeekdays(entries, "2026-12-27"), loadTimesheets().length];
+  });
+  expect(await preview()).toEqual(["", ["Friday"], 5]);
+  await page.clock.setFixedTime(new Date("2027-01-01T05:00:00Z"));
+  expect(await preview()).toEqual(["New Year's Day", [], 5]);
+  await page.evaluate(() => { memoryTimesheets = memoryTimesheets.filter(entry => entry.day !== "Thursday"); });
+  expect(await preview()).toEqual(["New Year's Day", ["Thursday"], 4]);
+  await page.evaluate(() => { currentEmploymentStartDate = "2027-01-02"; });
+  expect((await preview())[0]).toBe("");
 });

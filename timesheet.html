@@ -208,6 +208,7 @@
 
 <script src="vendor/supabase-js.min.js?v=1" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';"></script>
 <script src="common.js?v=84"></script>
+<script src="portal-date.js?v=1"></script>
 <script src="job-list-sync.js?v=1"></script>
 <script>
 const TIMESHEET_EMAIL_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxSW9gOO44n6eMaZyQwB-pXWmkEgbUNeSAxa6jbrTM5c_7ZgSD6RRrbO7YkFuqQl_-4/exec";
@@ -228,8 +229,8 @@ let timesheetSyncInFlightPromise = null;
 let entriesTab = "current";
 let weeklySummaryMobileView = localStorage.getItem("jgcTimesheetWeeklyMobileView") || "cards";
 let previousWeeks = [];
-let calendarMonth = new Date();
-let selectedCalendarDate = new Date();
+let calendarMonth = makeLocalDate(jgcTorontoDate());
+let selectedCalendarDate = makeLocalDate(jgcTorontoDate());
 let activeJobs = [];
 let woTimesheetRequests = [];
 const PREVIOUS_TIMESHEET_RETENTION_MONTHS = 2;
@@ -472,11 +473,11 @@ function changeCalendarMonth(offset) {
 }
 
 function selectThisWeek() {
-  selectCalendarDate(formatDateValue(new Date()));
+  selectCalendarDate(jgcTorontoDate());
 }
 
 function selectLastWeek() {
-  const date = new Date();
+  const date = makeLocalDate(jgcTorontoDate());
   date.setDate(date.getDate() - 7);
   selectCalendarDate(formatDateValue(date));
 }
@@ -564,7 +565,7 @@ function getCalendarDayHtml(date, visibleMonth, selectedWeekStart, selectedWeekE
   const dateValue = formatDateValue(date);
   const currentStatus = getCurrentStatusForDate(date);
   const previousSubmission = getPreviousSubmissionForDate(date);
-  const todayValue = formatDateValue(new Date());
+  const todayValue = jgcTorontoDate();
   const classes = ["timesheet-day"];
   const metaItems = [];
   const statusType = currentStatus
@@ -1695,15 +1696,15 @@ function getSelectedWeekVisibleEntries(entries, weekStart = getSelectedWeekStart
 }
 
 function getLastWeekStartValue() {
-  const date = getWeekStartDate(new Date());
+  const date = getWeekStartDate(makeLocalDate(jgcTorontoDate()));
   date.setDate(date.getDate() - 7);
   return formatDateValue(date);
 }
 
 function renderLastWeekSubmitBanner() {
   const weekStart = getLastWeekStartValue();
-  const entries = lastWeekDataLoaded && !isWeekAlreadySubmitted(weekStart)
-    ? getSelectedWeekVisibleEntries(loadTimesheets(), weekStart) : [];
+  const { entries, holiday } = lastWeekDataLoaded && !isWeekAlreadySubmitted(weekStart)
+    ? weeklySubmission(weekStart) : { entries: [], holiday: "" };
   const banner = document.getElementById("lastWeekSubmitBanner");
   const button = document.getElementById("submitLastWeekButton");
   const detail = document.getElementById("lastWeekSubmitDetail");
@@ -1723,7 +1724,8 @@ function renderLastWeekSubmitBanner() {
     ? "Missing hours for " + missing.join(", ") + ". Select Last Week to add time or leave."
     : getTotalHours(entries).toFixed(2) + " hrs ready to submit";
   detail.textContent =
-    formatDate(makeLocalDate(weekStart)) + " to " + formatDate(weekEnd) + " · " + status;
+    formatDate(makeLocalDate(weekStart)) + " to " + formatDate(weekEnd) + " · " + status +
+    (holiday ? " · Friday will be included as " + holiday + ". Enter hours first if you worked." : "");
   button.disabled = missing.length > 0 || isSubmittingTimesheetWeek;
 }
 
@@ -1734,7 +1736,7 @@ function renderWeekSubmitBanner() {
     return;
   }
 
-  const entries = getSelectedWeekVisibleEntries(loadTimesheets());
+  const { entries, holiday } = weeklySubmission(getSelectedWeekStartValue());
   const missingWeekdays = getMissingMandatoryWeekdays(entries);
   const ready = entriesTab !== "previous" && getSelectedWeekStartValue() !== getLastWeekStartValue() &&
     entries.length > 0 && missingWeekdays.length === 0;
@@ -1754,8 +1756,9 @@ function renderWeekSubmitBanner() {
     'Week of "' + formatDate(weekStart) + '" is ready to be submitted';
   document.getElementById("weekSubmitBannerDetail").textContent =
     formatDate(weekStart) + " to " + formatDate(weekEnd) + " - " +
-    entries.length + " saved entr" + (entries.length === 1 ? "y" : "ies") +
-    " - " + getTotalHours(entries).toFixed(2) + " hrs";
+    getTotalHours(entries).toFixed(2) + " hrs" +
+    (holiday ? " · Friday will be included as " + holiday + ". Enter hours first if you worked."
+      : " · " + entries.length + " saved entr" + (entries.length === 1 ? "y" : "ies"));
 }
 
 function cleanRepeatedJobName(value) {
@@ -3467,14 +3470,14 @@ async function clearEntries() {
 }
 
 async function emailEntries(weekStart = getSelectedWeekStartValue(), keepCurrentView = false) {
-  if (isSubmittingTimesheetWeek) return;
+  if (isSubmittingTimesheetWeek || isSavingTimeEntry) return;
 
   if (isWeekAlreadySubmitted(weekStart)) {
     alert("This timesheet has already been submitted.");
     return;
   }
 
-  const entries = getSelectedWeekVisibleEntries(loadTimesheets(), weekStart);
+  const { entries, holiday } = weeklySubmission(weekStart);
   if (!entries.length) {
     alert("No entries to email yet.");
     return;
@@ -3507,7 +3510,8 @@ async function emailEntries(weekStart = getSelectedWeekStartValue(), keepCurrent
   }
 
   const weekLabel = getWeekLabel(entries);
-  if (!confirm("Submit and email the timesheet for " + weekLabel + "? This submission is final.")) {
+  const holidayNotice = holiday ? "Friday will be recorded as " + holiday + ". If you worked, cancel and enter your hours first.\n\n" : "";
+  if (!confirm(holidayNotice + "Submit and email the timesheet for " + weekLabel + "? This submission is final.")) {
     return;
   }
 
@@ -4293,6 +4297,44 @@ function getOntarioHolidayEntriesForWeek(weekStart, selectedDate) {
   });
 }
 
+function makeHolidayEntry(holiday, weekStartValue) {
+  const weekStart = makeLocalDate(weekStartValue);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekStart.getDate() + 6);
+  return {
+    id: "holiday-" + formatDateValue(holiday.date) + "-" + Math.random().toString(36).slice(2, 8),
+    user: currentUser,
+    weekStartValue,
+    weekStart: formatDate(weekStart),
+    weekEnd: formatDate(weekEnd),
+    jobName: "Civic Holiday",
+    jobNumber: "",
+    day: getDayNames()[holiday.date.getDay()],
+    timeIn: "00:00",
+    timeOut: "00:00",
+    hours: 0.01,
+    tookLunch: false,
+    nightWork: false,
+    entryType: "civic_holiday",
+    leaveType: "",
+    leaveNote: holiday.name
+  };
+}
+
+// Preview a missing Friday only when it has arrived in Toronto. Include it in
+// the confirmed archive, email and PDF together, never as a live placeholder.
+function weeklySubmission(weekStart) {
+  const entries = getSelectedWeekVisibleEntries(loadTimesheets(), weekStart);
+  const result = { entries, holiday: "" };
+  if (!entries.length || entries.some(entry => entry.day === "Friday")) return result;
+  const friday = getOntarioWeekdayHolidaysForWeek(makeLocalDate(weekStart))
+    .find(holiday => holiday.date.getDay() === 5);
+  if (!friday) return result;
+  const date = formatDateValue(friday.date);
+  if (date > jgcTorontoDate() || (currentEmploymentStartDate && date < currentEmploymentStartDate)) return result;
+  return { entries: entries.concat(makeHolidayEntry(friday, weekStart)), holiday: friday.name };
+}
+
 async function addOntarioHolidayEntriesForWeek(weekStartValue, selectedDay) {
   const weekStart = makeLocalDate(weekStartValue);
   const selectedDate = new Date(weekStart);
@@ -4310,30 +4352,13 @@ async function addOntarioHolidayEntriesForWeek(weekStartValue, selectedDay) {
     return 0;
   }
 
-  const weekEnd = new Date(weekStart);
-  weekEnd.setDate(weekStart.getDate() + 6);
   let stored = loadTimesheets();
   let addedCount = 0;
 
   for (let holiday of holidays) {
-    const holidayEntry = {
-      id: "holiday-" + formatDateValue(holiday.date) + "-" + Math.random().toString(36).slice(2, 8),
-      user: currentUser,
-      weekStartValue,
-      weekStart: formatDate(weekStart),
-      weekEnd: formatDate(weekEnd),
-      jobName: "Civic Holiday",
-      jobNumber: "",
-      day: getDayNames()[holiday.date.getDay()],
-      timeIn: "00:00",
-      timeOut: "00:00",
-      hours: 0.01,
-      tookLunch: false,
-      nightWork: false,
-      entryType: "civic_holiday",
-      leaveType: "",
-      leaveNote: holiday.name
-    };
+    // Friday stays open for actual shifts, even if Saturday was entered first.
+    if (holiday.date.getDay() === 5) continue;
+    const holidayEntry = makeHolidayEntry(holiday, weekStartValue);
 
     if (supabaseClient) {
       const { data, error } = await supabaseClient
@@ -5066,7 +5091,7 @@ async function startTimesheetPage() {
   await refreshCurrentWorkerFromSupabase();
   setTimesheets(loadFallbackTimesheets());
   previousWeeks = loadFallbackPreviousWeeks();
-  selectedCalendarDate = new Date();
+  selectedCalendarDate = makeLocalDate(jgcTorontoDate());
   calendarMonth = new Date(selectedCalendarDate.getFullYear(), selectedCalendarDate.getMonth(), 1);
   await loadPreviousWeeksFromSupabase({ render: false });
   render();
