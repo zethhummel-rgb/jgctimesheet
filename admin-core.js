@@ -352,7 +352,7 @@ async function loadAdminTabData(tab) {
         const [submittedResult, liveResult, accountResult, jobsResult] = await runAdminQueries([
             { label: "submitted timesheets", query: () => supabaseClient.from("previous_timesheet_weeks").select("*").order("submitted_at", { ascending: false }) },
             { label: "live timesheet entries", query: () => supabaseClient.from("timesheet_entries").select("*").order("week_start", { ascending: false }).order("created_at", { ascending: false }) },
-            { label: "profiles", query: () => supabaseClient.from("profiles").select("id,email,display_name,worker_key,role,account_status,created_at,approved_at,deactivated_at").order("display_name", { ascending: true }) },
+            { label: "profiles", query: () => supabaseClient.from("profiles").select("id,email,display_name,worker_key,role,account_status,created_at,approved_at,deactivated_at,hire_date").order("display_name", { ascending: true }) },
             { label: "jobs", query: () => supabaseClient.from("jobs").select("*").order("job_number", { ascending: true }) }
         ]);
         timesheets = submittedResult.data || [];

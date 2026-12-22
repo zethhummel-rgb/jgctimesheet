@@ -1119,19 +1119,23 @@ function getAdminLiveTimesheetWeekRows(worker, weekStart) {
     });
 }
 
-function getAdminLiveTimesheetMissingWeekdays(entries) {
-    const requiredDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
-    const coveredDays = new Set((entries || []).map((entry) => entry.day_of_week).filter(Boolean));
-    const first = (entries || [])[0];
-    const account = first && accounts.find((item) => item.id === first.profile_id || [item.worker_key, item.display_name, item.email].map(normalizeWorkerName).includes(normalizeWorkerName(first.worker_name)));
-    return requiredDays.filter((day, index) => {
-        if (account && account.hire_date && first.week_start) {
-            const date = new Date(String(first.week_start).slice(0, 10) + "T12:00:00Z");
-            date.setUTCDate(date.getUTCDate() + index + 1);
-            if (date.toISOString().slice(0, 10) < account.hire_date) return false;
-        }
-        return !coveredDays.has(day);
+function getAdminRequiredWeekdays(worker, weekStart, profileId) {
+    const weekdays = getTimesheetDisplayDayOrder().slice(0, 5);
+    const workerKey = normalizeWorkerName(worker || "");
+    const account = (profileId && accounts.find((item) => item.id === profileId)) ||
+        (workerKey && accounts.find((item) => [item.worker_key, item.display_name, item.email].map(normalizeWorkerName).includes(workerKey)));
+    if (!account?.hire_date || !weekStart) return weekdays;
+    return weekdays.filter((day) => {
+        const date = getLiveTimesheetEntryDate({ week_start: weekStart, day_of_week: day });
+        return !date || formatAdminScheduleDateValue(date) >= account.hire_date;
     });
+}
+
+function getAdminLiveTimesheetMissingWeekdays(entries) {
+    const first = entries?.[0];
+    const coveredDays = new Set((entries || []).map((entry) => entry.day_of_week));
+    return getAdminRequiredWeekdays(first?.worker_name, first?.week_start, first?.profile_id)
+        .filter((day) => !coveredDays.has(day));
 }
 
 function getAdminTimesheetLongDays(entries) {
@@ -1451,18 +1455,64 @@ function isAdminLeaveTimesheetEntry(row) {
     return type === "sick" || type === "vacation" || type === "civic_holiday";
 }
 
+// Full-day leave can be stored with 0.01 as a placeholder. Never present that as time worked.
+function getAdminDisplayHours(entry) {
+    const hours = Number(entry.hours || 0);
+    return isAdminLeaveTimesheetEntry(entry) && hours === 0.01 ? 0 : hours;
+}
+
+function getAdminCoverageLabel(entry) {
+    if (getAdminTimesheetEntryType(entry) === "vacation") {
+        switch (getAdminTimesheetLeaveType(entry)) {
+            case "half_day": return "Half-day vacation";
+            case "paid": return "Paid vacation";
+            case "unpaid": return "Unpaid vacation";
+        }
+    }
+    return getAdminTimesheetEntryLabel(entry);
+}
+
+function renderAdminWeekCoverage(entries, worker, weekStart, profileId) {
+    const required = getAdminRequiredWeekdays(worker, weekStart, profileId);
+    const today = formatAdminScheduleDateValue(new Date());
+    const days = getTimesheetDisplayDayOrder().map((day, index) => {
+        const rows = entries.filter((entry) => getTimesheetEntryValue(entry, "day", "day_of_week", "") === day);
+        if (index >= 5 && !rows.length) return "";
+
+        const work = rows.filter((row) => !isAdminLeaveTimesheetEntry(row));
+        const labels = new Set();
+        if (work.length) {
+            const hours = work.reduce((sum, row) => sum + Number(row.hours || 0), 0);
+            labels.add(Number(hours.toFixed(2)) + (hours === 1 ? " hr" : " hrs"));
+        }
+        rows.filter(isAdminLeaveTimesheetEntry).forEach((row) => labels.add(getAdminCoverageLabel(row)));
+        let state = work.length === rows.length ? "work" : "leave";
+        if (!rows.length) {
+            const date = getLiveTimesheetEntryDate({ week_start: weekStart, day_of_week: day });
+            const upcoming = date && formatAdminScheduleDateValue(date) > today;
+            state = required.includes(day) && !upcoming ? "missing" : "optional";
+            labels.add(!required.includes(day) ? "Before start" : upcoming ? "Upcoming" : "Missing");
+        }
+        return `<li class="timesheet-coverage-day" data-state="${state}">
+            <span>${day}</span><strong>${escapeHtml([...labels].join(" + "))}</strong>
+        </li>`;
+    });
+    return `<ul class="timesheet-coverage" aria-label="Daily hours and leave">${days.join("")}</ul>`;
+}
+
 function renderLiveTimesheetEntries(filter) {
     const rows = liveTimesheetEntries
         .filter((entry) => !filter || String(entry.worker_name || "").toLowerCase().includes(filter))
         .map((entry) => ({
             id: entry.id || "",
             worker: entry.worker_name || "",
+            profileId: entry.profile_id,
             weekStart: entry.week_start || "",
             day: entry.day_of_week || "",
             date: getLiveTimesheetEntryDate(entry),
             jobName: entry.job_name || "",
             jobNumber: entry.job_number || "",
-            entryType: entry.entry_type || "work",
+            entryType: getAdminTimesheetEntryType(entry),
             leaveType: entry.leave_type || "",
             leaveNote: entry.leave_note || entry.admin_entry_note || "",
             adminEnteredBy: entry.admin_entered_by || "",
@@ -1471,7 +1521,7 @@ function renderLiveTimesheetEntries(filter) {
             timeOut: String(entry.time_out || "").slice(0, 5),
             lunch: Boolean(entry.took_lunch),
             nightWork: Boolean(entry.night_work),
-            hours: Number(entry.hours || 0),
+            hours: getAdminDisplayHours(entry),
             createdAt: entry.created_at || ""
         }));
     const currentWeekStart = getCurrentWeekStartForSummary();
@@ -1499,7 +1549,11 @@ function renderLiveTimesheetEntries(filter) {
     });
 
     const currentRows = rows.filter((row) => row.weekStart === currentWeekStart);
-    const olderRows = rows.filter((row) => row.weekStart !== currentWeekStart && !isAdminLeaveTimesheetEntry(row));
+    // Keep work entered ahead of time visible without listing future leave placeholders as overdue.
+    const futureWorkWeeks = new Set(rows
+        .filter((row) => row.weekStart > currentWeekStart && !isAdminLeaveTimesheetEntry(row))
+        .map((row) => row.weekStart + "|" + row.worker));
+    const otherRows = rows.filter((row) => row.weekStart < currentWeekStart || futureWorkWeeks.has(row.weekStart + "|" + row.worker));
 
     function renderWorkerGroups(groupRows, options) {
         const settings = options || {};
@@ -1507,18 +1561,18 @@ function renderLiveTimesheetEntries(filter) {
 
         return workers.map((worker) => {
             const workerRows = groupRows.filter((row) => (row.worker || "Unknown Worker") === worker);
-            const summaryRows = settings.older ? workerRows : workerRows.filter((row) => row.weekStart === currentWeekStart);
-            const workerTotal = summaryRows.reduce((total, row) => total + row.hours, 0);
-            const submittedDayCount = new Set(summaryRows.map((row) => row.day).filter(Boolean)).size;
-            const workerMeta = settings.older
-                ? workerRows.length + " older entr" + (workerRows.length === 1 ? "y" : "ies") + " - " + workerTotal.toFixed(2) + " hrs"
-                : workerTotal.toFixed(2) + " hrs saved this week - " + submittedDayCount + " day" + (submittedDayCount === 1 ? "" : "s") + " submitted";
-            const workerCount = settings.older ? 1 : submittedDayCount;
-            const workerCountTitle = settings.older ? "Worker with older live entries" : "Submitted days";
+            const workerTotal = workerRows.reduce((total, row) => total + row.hours, 0);
+            const required = getAdminRequiredWeekdays(worker, currentWeekStart, workerRows[0].profileId);
+            const covered = required.filter((day) => workerRows.some((row) => row.day === day)).length;
+            const workerMeta = settings.other
+                ? workerRows.length + " entr" + (workerRows.length === 1 ? "y" : "ies") + " - " + workerTotal.toFixed(2) + " hrs"
+                : workerTotal.toFixed(2) + " hrs saved this week · " + covered + " of " + required.length + " weekdays filled";
             const weekStarts = sortAdminLiveWeekStarts([...new Set(workerRows.map((row) => row.weekStart || ""))], currentWeekStart);
+            const workerCount = settings.other ? weekStarts.length : covered;
+            const workerCountTitle = settings.other ? "Other weeks with live entries" : "Weekdays with time or leave";
 
             return `
-                <details class="timesheet-worker-group" ${filter || settings.open ? "open" : ""}>
+                <details class="timesheet-worker-group" ${filter ? "open" : ""}>
                     <summary>
                         <span>
                             ${escapeHtml(worker)}
@@ -1530,7 +1584,7 @@ function renderLiveTimesheetEntries(filter) {
                         ${weekStarts.map((weekStart) => {
                             const weekRows = workerRows.filter((row) => (row.weekStart || "") === weekStart);
                             const weekTotal = weekRows.reduce((total, row) => total + row.hours, 0);
-                            const days = getTimesheetDayNames().filter((day) => weekRows.some((row) => row.day === day));
+                            const days = getTimesheetDisplayDayOrder().filter((day) => weekRows.some((row) => row.day === day));
 
                             return `
                                 <div class="timesheet-live-week-heading">
@@ -1539,6 +1593,7 @@ function renderLiveTimesheetEntries(filter) {
                                     </div>
                                     ${renderAdminLiveTimesheetSubmitButton(worker, weekStart)}
                                 </div>
+                                ${renderAdminWeekCoverage(weekRows, worker, weekStart, weekRows[0].profileId)}
                                 ${days.map((day) => {
                                     const dayRows = weekRows.filter((row) => row.day === day);
                                     const dayTotal = dayRows.reduce((total, row) => total + row.hours, 0);
@@ -1605,30 +1660,30 @@ function renderLiveTimesheetEntries(filter) {
     const currentHtml = currentRows.length
         ? renderWorkerGroups(currentRows)
         : '<div class="small timesheet-admin-copy--empty">No current-week live entries found.</div>';
-    const olderWorkerCount = new Set(olderRows.map((row) => row.worker || "Unknown Worker")).size;
-    notifyOlderTimesheetEntries(olderRows, olderWorkerCount);
-    const olderHtml = olderRows.length
+    const otherWorkerCount = new Set(otherRows.map((row) => row.worker || "Unknown Worker")).size;
+    const olderWork = otherRows.filter((row) => row.weekStart < currentWeekStart && !isAdminLeaveTimesheetEntry(row));
+    notifyOlderTimesheetEntries(olderWork, new Set(olderWork.map((row) => row.worker)).size);
+    const otherHtml = otherRows.length
         ? `
             <details class="timesheet-worker-group" ${filter ? "open" : ""}>
                 <summary>
                     <span>
-                        Older Unsubmitted Work Entries
-                        <span class="timesheet-worker-meta">${olderWorkerCount} worker${olderWorkerCount === 1 ? "" : "s"} with prior-week work entries</span>
+                        Other Unsubmitted Timesheets
+                        <span class="timesheet-worker-meta">${otherWorkerCount} worker${otherWorkerCount === 1 ? "" : "s"} with hours or leave outside this week</span>
                     </span>
-                    <span class="timesheet-worker-count" title="Workers with older live entries">${olderWorkerCount}</span>
+                    <span class="timesheet-worker-count" title="Workers with other live entries">${otherWorkerCount}</span>
                 </summary>
                 <div class="timesheet-worker-body">
-                    <div class="small timesheet-admin-copy--compact">These are old work rows still sitting in live timesheets. Old vacation, sick, and holiday rows are hidden here because those are tracked in the Vacation and leave admin sections.</div>
-                    ${renderWorkerGroups(olderRows, { older: true, open: Boolean(filter) })}
+                    ${renderWorkerGroups(otherRows, { other: true })}
                 </div>
             </details>
         `
         : "";
     return `
         <h3>Live Entries Before Weekly Submit</h3>
-        <div class="small timesheet-admin-copy--compact">Main employee panels show only the current week. Older work rows are collapsed below for cleanup; older vacation, sick, and holiday placeholders stay in the data but are not shown here.</div>
+        <div class="small timesheet-admin-copy--compact">Open an employee to check each day. Work, sick days, vacation and holidays all count toward weekday coverage.</div>
         ${currentHtml}
-        ${olderHtml}
+        ${otherHtml}
     `;
 }
 
@@ -2156,6 +2211,7 @@ function viewSubmittedTimesheetHours(id) {
     panel.innerHTML = `
         <h3>Submitted Timesheet Hours</h3>
         <div class="small"><strong>${escapeHtml(week.worker_name || "")}</strong> - ${escapeHtml(week.week_label || "")}</div>
+        ${renderAdminWeekCoverage(entries, week.worker_name, getAdminTimesheetWeekStart(week), week.profile_id)}
         <div class="table-wrap timesheet-admin-table">
             <table>
                 <thead>
@@ -2177,7 +2233,7 @@ function viewSubmittedTimesheetHours(id) {
                                 <td>${isTimedEntry ? escapeHtml(timeIn + (timeOut ? " - " + timeOut : "")) : ""}</td>
                                 <td>${getTimesheetEntryValue(entry, "tookLunch", "took_lunch", false) ? "Yes" : "No"}</td>
                                 <td>${getTimesheetEntryValue(entry, "nightWork", "night_work", false) ? "Yes" : "No"}</td>
-                                <td>${Number(getTimesheetEntryValue(entry, "hours", "hours", 0)).toFixed(2)}</td>
+                                <td>${getAdminDisplayHours(entry).toFixed(2)}</td>
                             </tr>
                         `;
                     }).join("") : '<tr><td colspan="9">No saved entries were found for this submission.</td></tr>'}
