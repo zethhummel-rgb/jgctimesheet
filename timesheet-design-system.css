@@ -1625,6 +1625,40 @@ body.timesheet-page {
     font-weight: bold;
 }
 
+#timesheetsSection .timesheet-coverage {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
+    gap: var(--jgc-space-2);
+    margin: var(--jgc-space-3) 0;
+    padding: 0;
+    list-style: none;
+}
+
+#timesheetsSection .timesheet-coverage-day {
+    --day-accent: var(--jgc-color-success);
+    display: grid;
+    align-content: start;
+    gap: var(--jgc-space-1);
+    padding: var(--jgc-space-2) var(--jgc-space-3);
+    border-radius: 8px;
+    border-left: 3px solid var(--day-accent);
+    background: color-mix(in srgb, var(--day-accent) 10%, var(--jgc-color-surface-raised));
+    font-size: var(--jgc-font-size-xs);
+    line-height: var(--jgc-line-height);
+    color: var(--jgc-color-text-muted);
+    overflow-wrap: anywhere;
+}
+
+#timesheetsSection .timesheet-coverage-day strong {
+    font-size: var(--jgc-font-size-sm);
+    color: var(--jgc-color-text);
+}
+
+#timesheetsSection .timesheet-coverage-day[data-state="leave"] { --day-accent: var(--jgc-color-info); }
+#timesheetsSection .timesheet-coverage-day[data-state="missing"] { --day-accent: var(--jgc-color-warning); }
+#timesheetsSection .timesheet-coverage-day[data-state="missing"] strong { color: var(--jgc-color-warning); }
+#timesheetsSection .timesheet-coverage-day[data-state="optional"] { --day-accent: var(--jgc-color-text-muted); }
+
 #timesheetsSection .timesheet-admin-table {
     margin-top: 10px;
 }

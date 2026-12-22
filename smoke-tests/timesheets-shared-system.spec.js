@@ -176,17 +176,17 @@ test("Timesheets family has one token-only visual source", async () => {
   expect(employeeHead).not.toMatch(/<style\b/i);
   expect(employeeHead).not.toContain("styles.css");
   expect(employeeHead).toContain('jgc-design-system.css?v=14');
-  expect(employeeHead).toContain('timesheet-design-system.css?v=9');
+  expect(employeeHead).toContain('timesheet-design-system.css?v=10');
   expect(employee).toMatch(/<body\b[^>]*\bjgc-system-page\b/i);
   expect(employee.match(/<style\b/gi) || [], "Only the generated PDF template keeps its print style block").toHaveLength(1);
   expect(featureCss, "Timesheet-only CSS must use centralized design tokens").not.toMatch(/#[0-9a-f]{3,8}|rgba?\(/i);
-  expect(admin).toContain('timesheet-design-system.css?v=9');
+  expect(admin).toContain('timesheet-design-system.css?v=10');
   expect(adminCss).not.toMatch(/admin-time-entry-card|timesheet-(?:edit|worker)/i);
   expect(adminJs.match(/\sstyle\s*=/gi) || [], "Only the generated Admin PDF night row keeps inline print styling").toHaveLength(1);
   const releaseMatch = serviceWorker.match(/const JGC_RELEASE_ID = "(\d+)"/);
   expect(releaseMatch, "The service worker must expose a numeric release id").not.toBeNull();
   expect(Number(releaseMatch[1])).toBeGreaterThanOrEqual(758);
-  expect(serviceWorker).toContain('timesheet-design-system.css?v=9');
+  expect(serviceWorker).toContain('timesheet-design-system.css?v=10');
 });
 
 for (const viewport of [
@@ -380,9 +380,81 @@ for (const width of [390, 1366]) {
   });
 }
 
-async function installLastWeekFixture(page, initialState = "ready") {
+for (const [theme, width] of [["light", 1280], ["dark", 390]]) {
+  test("Admin shows daily hours, leave and missing weekdays in live and submitted weeks in " + theme, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.clock.setFixedTime(new Date("2026-12-10T16:00:00Z"));
+    await installState(page, [], theme);
+    const worker = "Test Employee";
+    const week = "2026-12-06";
+    const row = (day, type, hours = 0.01, leave = "") => ({
+      worker_name: worker, week_start: week, day_of_week: day, entry_type: type,
+      leave_type: leave, hours, job_name: type === "work" ? "Warehouse" : "", leave_note: "Internal note"
+    });
+    const live = [
+      row("Monday", "work", 3.25), row("Monday", "work", 4.75),
+      row("Tuesday", "sick"), row("Wednesday", "vacation", 0.01, "paid"),
+      { ...row("Monday", "civic_holiday"), week_start: "2026-11-29" },
+      { ...row("Tuesday", "work", 4), week_start: "2026-11-29" },
+      { ...row("Tuesday", "vacation", 4, "half_day"), week_start: "2026-11-29" },
+      { ...row("Wednesday", "sick"), week_start: "2026-11-29" },
+      { ...row("Thursday", "vacation", 0.01, "unpaid"), week_start: "2026-11-29" },
+      { ...row("Saturday", "work", 2), week_start: "2026-11-29" },
+      { ...row("Wednesday", "sick"), worker_name: "Test Leave Only", week_start: "2026-11-29" },
+      { ...row("Tuesday", "work", 5), worker_name: "Test Future", week_start: "2027-01-03" },
+      { ...row("Thursday", "vacation", 0.01, "paid"), worker_name: "Test Future", week_start: "2027-01-03" },
+      { ...row("Monday", "vacation"), week_start: "2027-01-03" }
+    ].map((entry, i) => ({ ...entry, id: "entry-" + i }));
+    const submitted = {
+      id: "test-week", worker_name: worker, week_label: "Nov 22, 2026 to Nov 28, 2026",
+      submitted_at: "2026-11-28T16:00:00Z", total_hours: 8,
+      entries: [
+        { weekStartValue: "2026-11-22", day: "Monday", entryType: "sick", hours: 0.01 },
+        { day: "Tuesday", entryType: "vacation", leaveType: "paid", hours: 0.01 },
+        { day_of_week: "Wednesday", entry_type: "civic_holiday", hours: 0 },
+        { day: "Thursday", entryType: "work", hours: "8.00" },
+        { day: "Friday", entryType: "vacation", leaveType: "unpaid", hours: 0.01 }
+      ]
+    };
+    await page.route(supabaseOrigin + "/rest/v1/timesheet_entries**", route => route.fulfill({ json: live }));
+    await page.route(supabaseOrigin + "/rest/v1/previous_timesheet_weeks**", route => route.fulfill({ json: [submitted] }));
+    await page.goto("/admin.html?tab=timesheets", { waitUntil: "domcontentloaded" });
+    const list = page.locator("#timesheetsList");
+    await expect(list).toContainText("3 of 5 weekdays filled");
+    await expect(list).toContainText("8.00 hrs saved this week");
+    await page.locator("#timesheetWorkerFilter").fill(worker);
+    const summaries = list.getByRole("list", { name: "Daily hours and leave" });
+    await expect(summaries).toHaveCount(2);
+    await expect(summaries.first().locator("strong")).toHaveText(["8 hrs", "Sick Day", "Paid vacation", "Missing", "Upcoming"]);
+    await expect(summaries.first()).not.toContainText("Internal note");
+    const previous = summaries.nth(1);
+    await expect(previous.locator("strong")).toHaveText(["Civic Holiday", "4 hrs + Half-day vacation", "Sick Day", "Unpaid vacation", "Missing", "2 hrs"]);
+    await expect(previous.locator('[data-state="missing"]')).toContainText("Friday");
+    await expect(list.getByRole("button", { name: "Submit Timesheet", exact: true })).toHaveCount(0);
+    await expect(list).not.toContainText("0.01");
+    expect(await previous.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await previous.screenshot({ path: testInfo.outputPath("admin-coverage.png") });
+    await list.getByRole("button", { name: "View Hours", exact: true }).click();
+    const archive = page.locator("#timesheetViewPanel");
+    await expect(archive.locator(".timesheet-coverage strong")).toHaveText(["Sick Day", "Paid vacation", "Civic Holiday", "8 hrs", "Unpaid vacation"]);
+    await expect(archive).toContainText("Total Hours: 8.00");
+    await page.locator("#timesheetWorkerFilter").fill("Test Leave Only");
+    await expect(summaries.first()).toContainText("Sick Day");
+    expect(await page.evaluate(() => Array.from(timesheetMissingNotificationKeys).some(key => key.includes("Test Leave Only")))).toBe(false);
+    await page.evaluate(() => {
+      accounts.push({ worker_key: "test leave only", hire_date: "2026-12-02" });
+      renderTimesheets();
+    });
+    await expect(summaries.first().locator("strong")).toHaveText(["Before start", "Before start", "Sick Day", "Missing", "Missing"]);
+    await page.locator("#timesheetWorkerFilter").fill("Test Future");
+    await expect(summaries.first().locator("strong")).toHaveText(["Upcoming", "5 hrs", "Upcoming", "Paid vacation", "Upcoming"]);
+    expect(await page.evaluate(() => Array.from(timesheetMissingNotificationKeys).some(key => key.includes("Test Future")))).toBe(false);
+  });
+}
+
+async function installLastWeekFixture(page, initialState = "ready", theme = null) {
   await page.clock.setFixedTime(new Date("2026-12-07T16:00:00Z"));
-  await installState(page);
+  await installState(page, [], theme);
   const worker = "timesheets style test";
   const lastWeekStart = "2026-11-29";
   const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
@@ -393,7 +465,8 @@ async function installLastWeekFixture(page, initialState = "ready") {
   }));
   const current = { ...lastWeek[0], id: "current-1", week_start: "2026-12-06", week_end: "Dec 12, 2026",
     job_name: "Current Week Job", job_number: "99002" };
-  let live = initialState === "missing" ? lastWeek.slice(0, 4).concat(current) : lastWeek.concat(current);
+  const savedDays = initialState === "missing" ? 3 : initialState === "empty" ? 0 : 5;
+  let live = lastWeek.slice(0, savedDays).concat(current);
   let archives = initialState === "submitted" ? [{
     id: "submitted-last-week", worker_name: worker, submitted_at: "2026-12-05T16:00:00Z",
     week_label: "Nov 29, 2026 to Dec 5, 2026", entries: [{ weekStartValue: lastWeekStart }], total_hours: 40
@@ -428,8 +501,8 @@ async function installLastWeekFixture(page, initialState = "ready") {
     await route.fulfill({ json: {} });
   });
   await page.goto("/timesheet.html", { waitUntil: "domcontentloaded" });
-  await expect(page.locator("#lastWeekSubmitDetail")).not.toContainText("Loading hours");
-  return { calls, lastWeekStart };
+  await page.waitForFunction(() => lastWeekDataLoaded);
+  return { calls, lastWeekStart, lastWeek, live };
 }
 
 test("Submit last week keeps this week open and emails only the saved previous week", async ({ page }) => {
@@ -457,8 +530,8 @@ test("Submit last week keeps this week open and emails only the saved previous w
   calls.failArchive = false;
   await submit.click();
   await expect.poll(() => calls.emails.length).toBe(1);
-  await expect(page.locator("#lastWeekSubmitDetail")).toContainText("Submitted");
-  await expect(submit).toBeDisabled();
+  await expect(page.locator("#lastWeekSubmitBanner")).toBeHidden();
+  await expect(page.locator("#submitLastWeekButton")).toBeDisabled();
   await expect(page.locator("#currentTabButton")).toHaveClass(/active-tab/);
   await expect(page.locator("#jobName")).toHaveValue("Unfinished new entry");
   expect(await page.evaluate(() => getSelectedWeekStartValue())).toBe(selectedWeek);
@@ -473,12 +546,57 @@ test("Submit last week keeps this week open and emails only the saved previous w
   expect(calls.emails[0].pdfHtml).not.toContain("Current Week Job");
 });
 
-for (const [state, status] of [["missing", "Missing Friday"], ["submitted", "Submitted"]]) {
-  test("Submit last week is disabled for a " + state + " week", async ({ page }) => {
+for (const state of ["submitted", "empty"]) {
+  test("Submit last week stays hidden when the week is " + state, async ({ page }) => {
     const { calls } = await installLastWeekFixture(page, state);
-    await expect(page.locator("#lastWeekSubmitDetail")).toContainText(status);
-    await expect(page.getByRole("button", { name: "Submit last week", exact: true })).toBeDisabled();
+    await expect(page.locator("#lastWeekSubmitBanner")).toBeHidden();
+    await expect(page.locator("#submitLastWeekButton")).toBeDisabled();
+    await page.getByRole("button", {name:"Last Week", exact:true}).click();
+    await expect(page.locator("#lastWeekSubmitBanner")).toBeHidden();
     expect(calls.archives).toEqual([]);
     expect(calls.emails).toEqual([]);
   });
 }
+
+for (const [theme, width] of [["light", 390], ["dark", 1280]]) {
+  test("Submit last week explains missing days and updates when filled in " + theme, async ({ page }, testInfo) => {
+    await page.setViewportSize({width, height: 850});
+    const { live, lastWeek, calls } = await installLastWeekFixture(page, "missing", theme);
+    const banner = page.locator("#lastWeekSubmitBanner");
+    const submit = banner.getByRole("button", {name:"Submit last week", exact:true});
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText("Missing hours for Thursday, Friday");
+    await expect(submit).toBeDisabled();
+    await banner.screenshot({path:testInfo.outputPath("missing-days.png")});
+    live.push({...lastWeek[3], entry_type:"sick", job_name:"Sick Day"});
+    await page.evaluate(() => loadTimesheetsFromSupabase());
+    await expect(banner).toContainText("Missing hours for Friday");
+    await expect(submit).toBeDisabled();
+    live.push(lastWeek[4]);
+    await page.evaluate(() => loadTimesheetsFromSupabase());
+    await expect(banner).toContainText("hrs ready to submit");
+    await expect(submit).toBeEnabled();
+    expect(calls.emails).toEqual([]);
+    expect(calls.archives).toEqual([]);
+  });
+}
+
+test("Submit last week stays hidden while saved entries are loading", async ({page}) => {
+  await installLastWeekFixture(page);
+  await expect(page.locator("#lastWeekSubmitBanner")).toBeVisible();
+  let resume;
+  const pending = new Promise(resolve => { resume = resolve; });
+  await page.route(supabaseOrigin + "/rest/v1/timesheet_entries**", async route => {
+    await pending;
+    await route.fallback();
+  });
+  const loading = page.waitForRequest(supabaseOrigin + "/rest/v1/timesheet_entries**");
+  await page.reload({waitUntil:"domcontentloaded"});
+  await loading;
+  try {
+    await expect(page.locator("#lastWeekSubmitBanner")).toBeHidden();
+  } finally {
+    resume();
+  }
+  await expect(page.locator("#lastWeekSubmitBanner")).toBeVisible();
+});
